@@ -1,1 +1,150 @@
 package proxy
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"net"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"rproxy/internal/plugin"
+)
+
+type UDPProxy struct {
+	Name       string
+	LocalAddr  string
+	RemoteAddr string
+	Plugins    *plugin.Chain
+
+	conn      *net.UDPConn
+	connCount atomic.Int64
+	wg        sync.WaitGroup
+
+	clientMap   map[string]*udpSession
+	clientMapMu sync.Mutex
+}
+
+type udpSession struct {
+	remoteConn *net.UDPConn
+	lastUsed   time.Time
+}
+
+func (p *UDPProxy) ConnCount() int64 {
+	return p.connCount.Load()
+}
+
+func (p *UDPProxy) Serve(ctx context.Context, conn *net.UDPConn) error {
+	p.conn = conn
+	p.clientMap = make(map[string]*udpSession)
+
+	if p.Plugins == nil {
+		p.Plugins = plugin.NewChain()
+	}
+
+	log.Printf("[%s] UDP proxy started: %s -> %s", p.Name, p.LocalAddr, p.RemoteAddr)
+
+	buf := make([]byte, 65535)
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		default:
+		}
+
+		n, clientAddr, err := conn.ReadFromUDP(buf)
+		if err != nil {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			default:
+				return fmt.Errorf("udp read: %w", err)
+			}
+		}
+
+		data := make([]byte, n)
+		copy(data, buf[:n])
+
+		p.connCount.Add(1)
+		p.wg.Add(1)
+		go p.handlePacket(ctx, conn, clientAddr, data)
+	}
+}
+
+func (p *UDPProxy) handlePacket(ctx context.Context, localConn *net.UDPConn, clientAddr *net.UDPAddr, data []byte) {
+	defer p.wg.Done()
+	defer p.connCount.Add(-1)
+
+	key := clientAddr.String()
+
+	p.clientMapMu.Lock()
+	session, exists := p.clientMap[key]
+	if !exists {
+		remoteAddr, err := net.ResolveUDPAddr("udp", p.RemoteAddr)
+		if err != nil {
+			p.clientMapMu.Unlock()
+			log.Printf("[%s] resolve remote: %v", p.Name, err)
+			return
+		}
+		remoteConn, err := net.DialUDP("udp", nil, remoteAddr)
+		if err != nil {
+			p.clientMapMu.Unlock()
+			log.Printf("[%s] dial remote: %v", p.Name, err)
+			return
+		}
+		session = &udpSession{
+			remoteConn: remoteConn,
+			lastUsed:   time.Now(),
+		}
+		p.clientMap[key] = session
+
+		go p.readFromUpstream(localConn, clientAddr, remoteConn, key)
+	}
+	session.lastUsed = time.Now()
+	p.clientMapMu.Unlock()
+
+	if _, err := session.remoteConn.Write(data); err != nil {
+		log.Printf("[%s] udp write upstream: %v", p.Name, err)
+	}
+}
+
+func (p *UDPProxy) readFromUpstream(localConn *net.UDPConn, clientAddr *net.UDPAddr, remoteConn *net.UDPConn, key string) {
+	buf := make([]byte, 65535)
+	for {
+		remoteConn.SetReadDeadline(time.Now().Add(60 * time.Second))
+		n, err := remoteConn.Read(buf)
+		if err != nil {
+			break
+		}
+		localConn.WriteToUDP(buf[:n], clientAddr)
+
+		p.clientMapMu.Lock()
+		if s, ok := p.clientMap[key]; ok {
+			s.lastUsed = time.Now()
+		}
+		p.clientMapMu.Unlock()
+	}
+
+	remoteConn.Close()
+	p.clientMapMu.Lock()
+	delete(p.clientMap, key)
+	p.clientMapMu.Unlock()
+}
+
+// Close shuts down the listener and waits for all active sessions to drain.
+func (p *UDPProxy) Close() error {
+	p.clientMapMu.Lock()
+	for key, session := range p.clientMap {
+		session.remoteConn.Close()
+		delete(p.clientMap, key)
+	}
+	p.clientMapMu.Unlock()
+
+	if p.conn != nil {
+		err := p.conn.Close()
+		p.wg.Wait()
+		return err
+	}
+	return nil
+}
