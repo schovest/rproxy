@@ -1,1 +1,247 @@
 package daemon
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"net"
+	"os"
+	"os/signal"
+	"sync"
+	"syscall"
+
+	"rproxy/internal/config"
+	"rproxy/internal/plugin"
+	"rproxy/internal/proxy"
+)
+
+// RuleInfo holds the runtime state for a single forwarding rule.
+type RuleInfo struct {
+	Rule     config.Rule
+	Listener any // net.Listener for TCP, *net.UDPConn for UDP
+	Proxy    interface {
+		Close() error
+		ConnCount() int64
+	}
+}
+
+// Daemon is the core runtime that manages rules, their lifecycle, and the
+// plugin registry.
+type Daemon struct {
+	cfg       *config.Config
+	rules     map[string]*RuleInfo
+	rulesMu   sync.RWMutex
+	ctx       context.Context
+	cancel    context.CancelFunc
+	pluginReg map[string]plugin.Plugin
+}
+
+// New creates a new Daemon from a parsed Config.
+func New(cfg *config.Config) *Daemon {
+	ctx, cancel := context.WithCancel(context.Background())
+	return &Daemon{
+		cfg:       cfg,
+		rules:     make(map[string]*RuleInfo),
+		ctx:       ctx,
+		cancel:    cancel,
+		pluginReg: make(map[string]plugin.Plugin),
+	}
+}
+
+// Context returns the daemon's context, which is cancelled on Shutdown.
+func (d *Daemon) Context() context.Context {
+	return d.ctx
+}
+
+// Start launches all rules from the daemon's configuration. Errors for
+// individual rules are logged as warnings; the daemon continues with the
+// rules that started successfully.
+func (d *Daemon) Start() error {
+	for i := range d.cfg.Rules {
+		if err := d.addRule(d.cfg.Rules[i]); err != nil {
+			log.Printf("WARN: failed to start rule %q: %v", d.cfg.Rules[i].Name, err)
+		}
+	}
+	log.Printf("daemon started with %d/%d rules active", len(d.rules), len(d.cfg.Rules))
+	return nil
+}
+
+func (d *Daemon) addRule(rule config.Rule) error {
+	d.rulesMu.Lock()
+	defer d.rulesMu.Unlock()
+
+	if _, exists := d.rules[rule.Name]; exists {
+		return fmt.Errorf("rule %q already exists", rule.Name)
+	}
+
+	var listener any
+	var pxy interface {
+		Close() error
+		ConnCount() int64
+	}
+
+	switch rule.Protocol {
+	case "tcp":
+		l, err := net.Listen("tcp", rule.LocalAddr)
+		if err != nil {
+			return fmt.Errorf("listen %s: %w", rule.LocalAddr, err)
+		}
+		listener = l
+		tcpProxy := &proxy.TCPProxy{
+			Name:       rule.Name,
+			LocalAddr:  rule.LocalAddr,
+			RemoteAddr: rule.RemoteAddr,
+			Mode:       rule.Mode,
+			Plugins:    d.buildPluginChain(rule),
+		}
+		pxy = tcpProxy
+		go func() {
+			if err := tcpProxy.Serve(d.ctx, l); err != nil && err != context.Canceled {
+				log.Printf("[%s] tcp proxy exited: %v", rule.Name, err)
+			}
+		}()
+
+	case "udp":
+		addr, err := net.ResolveUDPAddr("udp", rule.LocalAddr)
+		if err != nil {
+			return fmt.Errorf("resolve %s: %w", rule.LocalAddr, err)
+		}
+		l, err := net.ListenUDP("udp", addr)
+		if err != nil {
+			return fmt.Errorf("listen %s: %w", rule.LocalAddr, err)
+		}
+		listener = l
+		udpProxy := &proxy.UDPProxy{
+			Name:       rule.Name,
+			LocalAddr:  rule.LocalAddr,
+			RemoteAddr: rule.RemoteAddr,
+			Plugins:    d.buildPluginChain(rule),
+		}
+		pxy = udpProxy
+		go func() {
+			if err := udpProxy.Serve(d.ctx, l); err != nil && err != context.Canceled {
+				log.Printf("[%s] udp proxy exited: %v", rule.Name, err)
+			}
+		}()
+	}
+
+	d.rules[rule.Name] = &RuleInfo{
+		Rule:     rule,
+		Listener: listener,
+		Proxy:    pxy,
+	}
+	log.Printf("[%s] rule added: %s -> %s (%s/%s)", rule.Name, rule.LocalAddr, rule.RemoteAddr, rule.Protocol, rule.Mode)
+	return nil
+}
+
+// AddRule validates and adds a rule at runtime.
+func (d *Daemon) AddRule(rule config.Rule) error {
+	if err := rule.Validate(); err != nil {
+		return err
+	}
+	rule.DetectMode()
+	return d.addRule(rule)
+}
+
+// RemoveRule stops and removes a rule by name.
+func (d *Daemon) RemoveRule(name string) error {
+	d.rulesMu.Lock()
+	defer d.rulesMu.Unlock()
+
+	info, exists := d.rules[name]
+	if !exists {
+		return fmt.Errorf("rule %q not found", name)
+	}
+
+	if err := info.Proxy.Close(); err != nil {
+		log.Printf("[%s] close proxy: %v", name, err)
+	}
+	delete(d.rules, name)
+	log.Printf("[%s] rule removed", name)
+	return nil
+}
+
+// ListRules returns a snapshot of all active rules.
+func (d *Daemon) ListRules() []RuleInfo {
+	d.rulesMu.RLock()
+	defer d.rulesMu.RUnlock()
+
+	var result []RuleInfo
+	for _, info := range d.rules {
+		result = append(result, *info)
+	}
+	return result
+}
+
+// RuleDTO is a JSON-safe representation of a rule for IPC.
+type RuleDTO struct {
+	Name       string `json:"name"`
+	LocalAddr  string `json:"local_addr"`
+	RemoteAddr string `json:"remote_addr"`
+	Protocol   string `json:"protocol"`
+	Mode       string `json:"mode"`
+	ConnCount  int64  `json:"conn_count"`
+}
+
+// ListRuleDTOs returns a JSON-safe snapshot of all active rules.
+func (d *Daemon) ListRuleDTOs() []RuleDTO {
+	d.rulesMu.RLock()
+	defer d.rulesMu.RUnlock()
+
+	var result []RuleDTO
+	for _, info := range d.rules {
+		result = append(result, RuleDTO{
+			Name:       info.Rule.Name,
+			LocalAddr:  info.Rule.LocalAddr,
+			RemoteAddr: info.Rule.RemoteAddr,
+			Protocol:   info.Rule.Protocol,
+			Mode:       info.Rule.Mode,
+			ConnCount:  info.Proxy.ConnCount(),
+		})
+	}
+	return result
+}
+
+// Shutdown gracefully stops all proxies and cancels the daemon context.
+func (d *Daemon) Shutdown() {
+	log.Println("daemon shutting down...")
+	d.cancel()
+
+	d.rulesMu.Lock()
+	defer d.rulesMu.Unlock()
+
+	for name, info := range d.rules {
+		if err := info.Proxy.Close(); err != nil {
+			log.Printf("[%s] close: %v", name, err)
+		}
+	}
+	log.Println("daemon stopped")
+}
+
+// WaitForSignal blocks until SIGINT or SIGTERM is received, then calls
+// Shutdown.
+func (d *Daemon) WaitForSignal() {
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	sig := <-sigCh
+	log.Printf("received signal: %v", sig)
+	d.Shutdown()
+}
+
+// RegisterPlugin adds a plugin to the daemon's registry so it can be
+// referenced by name in rules.
+func (d *Daemon) RegisterPlugin(p plugin.Plugin) {
+	d.pluginReg[p.Name()] = p
+}
+
+// buildPluginChain constructs a plugin.Chain from the rule's plugin name
+// list, looking up each name in the daemon's plugin registry.
+func (d *Daemon) buildPluginChain(rule config.Rule) *plugin.Chain {
+	var plugins []plugin.Plugin
+	for _, name := range rule.Plugins {
+		if p, ok := d.pluginReg[name]; ok {
+			plugins = append(plugins, p)
+		}
+	}
+	return plugin.NewChain(plugins...)
+}
