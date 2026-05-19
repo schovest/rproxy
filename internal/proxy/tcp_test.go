@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net"
 	"testing"
@@ -126,7 +127,7 @@ func TestTCPProxyMultipleConnections(t *testing.T) {
 				return
 			}
 			if string(buf[:n]) != msg {
-				done <- nil
+				done <- fmt.Errorf("data mismatch: got %q, want %q", string(buf[:n]), msg)
 				return
 			}
 			done <- nil

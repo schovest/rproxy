@@ -97,18 +97,26 @@ func (p *TCPProxy) handleConn(ctx context.Context, local net.Conn) {
 	go func() {
 		defer wg.Done()
 		defer cancel()
-		io.Copy(upstream, local)
+		n, err := io.Copy(upstream, local)
+		if err != nil && err != io.EOF {
+			log.Printf("[%s] copy local->upstream: %v (bytes=%d)", p.Name, err, n)
+		}
 	}()
 
 	go func() {
 		defer wg.Done()
 		defer cancel()
-		io.Copy(local, upstream)
+		n, err := io.Copy(local, upstream)
+		if err != nil && err != io.EOF {
+			log.Printf("[%s] copy upstream->local: %v (bytes=%d)", p.Name, err, n)
+		}
 	}()
 
 	wg.Wait()
 }
 
+// Close shuts down the listener and waits for all active connections to drain.
+// This may block until all connections complete or are closed by their peers.
 func (p *TCPProxy) Close() error {
 	if p.listener != nil {
 		err := p.listener.Close()
