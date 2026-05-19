@@ -28,7 +28,6 @@ type UDPProxy struct {
 
 type udpSession struct {
 	remoteConn *net.UDPConn
-	lastUsed   time.Time
 }
 
 func (p *UDPProxy) ConnCount() int64 {
@@ -95,13 +94,11 @@ func (p *UDPProxy) handlePacket(ctx context.Context, localConn *net.UDPConn, cli
 		}
 		session = &udpSession{
 			remoteConn: remoteConn,
-			lastUsed:   time.Now(),
 		}
 		p.clientMap[key] = session
 
 		go p.readFromUpstream(localConn, clientAddr, remoteConn, key)
 	}
-	session.lastUsed = time.Now()
 	p.clientMapMu.Unlock()
 
 	if _, err := session.remoteConn.Write(data); err != nil {
@@ -120,9 +117,7 @@ func (p *UDPProxy) readFromUpstream(localConn *net.UDPConn, clientAddr *net.UDPA
 		localConn.WriteToUDP(buf[:n], clientAddr)
 
 		p.clientMapMu.Lock()
-		if s, ok := p.clientMap[key]; ok {
-			s.lastUsed = time.Now()
-		}
+		// session exists: read deadline is still active
 		p.clientMapMu.Unlock()
 	}
 
@@ -132,7 +127,11 @@ func (p *UDPProxy) readFromUpstream(localConn *net.UDPConn, clientAddr *net.UDPA
 	p.clientMapMu.Unlock()
 }
 
-// Close shuts down the listener and waits for all active sessions to drain.
+// Close shuts down the listener and waits for all active packet handlers to drain.
+// Note: readFromUpstream goroutines are not tracked by the WaitGroup. In a race
+// where handlePacket creates a new session between Close() clearing clientMap and
+// Close() calling wg.Wait(), the readFromUpstream goroutine may outlive Close() for
+// up to its 60-second read deadline. This is an accepted bounded leak.
 func (p *UDPProxy) Close() error {
 	p.clientMapMu.Lock()
 	for key, session := range p.clientMap {

@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"testing"
 	"time"
@@ -74,8 +75,14 @@ func TestUDPProxy(t *testing.T) {
 }
 
 func TestUDPProxyMultipleClients(t *testing.T) {
-	upstreamAddr, _ := net.ResolveUDPAddr("udp", "127.0.0.1:0")
-	upstream, _ := net.ListenUDP("udp", upstreamAddr)
+	upstreamAddr, err := net.ResolveUDPAddr("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	upstream, err := net.ListenUDP("udp", upstreamAddr)
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer upstream.Close()
 	go func() {
 		buf := make([]byte, 65535)
@@ -88,8 +95,14 @@ func TestUDPProxyMultipleClients(t *testing.T) {
 		}
 	}()
 
-	localAddr, _ := net.ResolveUDPAddr("udp", "127.0.0.1:0")
-	local, _ := net.ListenUDP("udp", localAddr)
+	localAddr, err := net.ResolveUDPAddr("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	local, err := net.ListenUDP("udp", localAddr)
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer local.Close()
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -125,7 +138,7 @@ func TestUDPProxyMultipleClients(t *testing.T) {
 				return
 			}
 			if string(buf[:n]) != msg {
-				done <- nil
+				done <- fmt.Errorf("data mismatch: got %q, want %q", string(buf[:n]), msg)
 				return
 			}
 			done <- nil
