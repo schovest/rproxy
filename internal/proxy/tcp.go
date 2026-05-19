@@ -1,1 +1,119 @@
 package proxy
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"sync"
+	"sync/atomic"
+
+	"rproxy/internal/plugin"
+)
+
+type TCPProxy struct {
+	Name       string
+	LocalAddr  string
+	RemoteAddr string
+	Mode       string
+	Plugins    *plugin.Chain
+
+	listener  net.Listener
+	connCount atomic.Int64
+	wg        sync.WaitGroup
+}
+
+func (p *TCPProxy) ConnCount() int64 {
+	return p.connCount.Load()
+}
+
+func (p *TCPProxy) Serve(ctx context.Context, listener net.Listener) error {
+	p.listener = listener
+	if p.Plugins == nil {
+		p.Plugins = plugin.NewChain()
+	}
+
+	log.Printf("[%s] TCP proxy started: %s -> %s (mode=%s)", p.Name, p.LocalAddr, p.RemoteAddr, p.Mode)
+
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		default:
+		}
+
+		conn, err := listener.Accept()
+		if err != nil {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			default:
+				return fmt.Errorf("accept: %w", err)
+			}
+		}
+
+		p.wg.Add(1)
+		go p.handleConn(ctx, conn)
+	}
+}
+
+func (p *TCPProxy) handleConn(ctx context.Context, local net.Conn) {
+	defer p.wg.Done()
+	defer local.Close()
+
+	p.connCount.Add(1)
+	defer p.connCount.Add(-1)
+
+	upstream, err := net.Dial("tcp", p.RemoteAddr)
+	if err != nil {
+		log.Printf("[%s] upstream dial %s: %v", p.Name, p.RemoteAddr, err)
+		return
+	}
+	defer upstream.Close()
+
+	if err := p.Plugins.OnConnect(local.RemoteAddr(), upstream.RemoteAddr()); err != nil {
+		log.Printf("[%s] plugin OnConnect: %v", p.Name, err)
+		return
+	}
+	defer func() {
+		p.Plugins.OnClose(local.RemoteAddr(), upstream.RemoteAddr(), nil)
+	}()
+
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	go func() {
+		select {
+		case <-ctx.Done():
+			local.Close()
+			upstream.Close()
+		}
+	}()
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+
+	go func() {
+		defer wg.Done()
+		defer cancel()
+		io.Copy(upstream, local)
+	}()
+
+	go func() {
+		defer wg.Done()
+		defer cancel()
+		io.Copy(local, upstream)
+	}()
+
+	wg.Wait()
+}
+
+func (p *TCPProxy) Close() error {
+	if p.listener != nil {
+		err := p.listener.Close()
+		p.wg.Wait()
+		return err
+	}
+	return nil
+}
