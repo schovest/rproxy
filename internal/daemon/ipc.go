@@ -1,1 +1,265 @@
 package daemon
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"log"
+	"net"
+	"time"
+
+	"rproxy/internal/config"
+)
+
+type IPCMessage struct {
+	Type       string `json:"type"`
+	Name       string `json:"name,omitempty"`
+	LocalAddr  string `json:"local_addr,omitempty"`
+	RemoteAddr string `json:"remote_addr,omitempty"`
+	Protocol   string `json:"protocol,omitempty"`
+	Mode       string `json:"mode,omitempty"`
+}
+
+type IPCResponse struct {
+	Type    string      `json:"type"`
+	Message string      `json:"message,omitempty"`
+	Data    interface{} `json:"data,omitempty"`
+}
+
+type IPCClient struct {
+	addr string
+}
+
+func NewIPCClient(addr string) *IPCClient {
+	return &IPCClient{addr: addr}
+}
+
+func (c *IPCClient) Send(msg IPCMessage) (*IPCResponse, error) {
+	conn, err := net.Dial("tcp", c.addr)
+	if err != nil {
+		return nil, fmt.Errorf("connect to daemon at %s: %w", c.addr, err)
+	}
+	defer conn.Close()
+
+	data, err := json.Marshal(msg)
+	if err != nil {
+		return nil, fmt.Errorf("marshal: %w", err)
+	}
+	data = append(data, '\n')
+
+	if _, err := conn.Write(data); err != nil {
+		return nil, fmt.Errorf("write: %w", err)
+	}
+
+	scanner := bufio.NewScanner(conn)
+	if !scanner.Scan() {
+		return nil, fmt.Errorf("no response from daemon")
+	}
+	var resp IPCResponse
+	if err := json.Unmarshal(scanner.Bytes(), &resp); err != nil {
+		return nil, fmt.Errorf("unmarshal response: %w", err)
+	}
+	return &resp, nil
+}
+
+func (c *IPCClient) Ping() error {
+	resp, err := c.Send(IPCMessage{Type: "ping"})
+	if err != nil {
+		return err
+	}
+	if resp.Type != "ok" {
+		return fmt.Errorf("ping failed: %s", resp.Message)
+	}
+	return nil
+}
+
+func (c *IPCClient) AddRule(rule config.Rule) error {
+	resp, err := c.Send(IPCMessage{
+		Type:       "add",
+		Name:       rule.Name,
+		LocalAddr:  rule.LocalAddr,
+		RemoteAddr: rule.RemoteAddr,
+		Protocol:   rule.Protocol,
+		Mode:       rule.Mode,
+	})
+	if err != nil {
+		return err
+	}
+	if resp.Type == "error" {
+		return fmt.Errorf("%s", resp.Message)
+	}
+	return nil
+}
+
+func (c *IPCClient) RemoveRule(name string) error {
+	resp, err := c.Send(IPCMessage{Type: "remove", Name: name})
+	if err != nil {
+		return err
+	}
+	if resp.Type == "error" {
+		return fmt.Errorf("%s", resp.Message)
+	}
+	return nil
+}
+
+func (c *IPCClient) ListRules() ([]RuleDTO, error) {
+	resp, err := c.Send(IPCMessage{Type: "list"})
+	if err != nil {
+		return nil, err
+	}
+	if resp.Type == "error" {
+		return nil, fmt.Errorf("%s", resp.Message)
+	}
+	data, _ := json.Marshal(resp.Data)
+	var rules []RuleDTO
+	json.Unmarshal(data, &rules)
+	return rules, nil
+}
+
+type StatusData struct {
+	Uptime      string    `json:"uptime"`
+	RuleCount   int       `json:"rule_count"`
+	Connections int64     `json:"connections"`
+	Rules       []RuleDTO `json:"rules"`
+}
+
+func (c *IPCClient) Status() (*StatusData, error) {
+	resp, err := c.Send(IPCMessage{Type: "status"})
+	if err != nil {
+		return nil, err
+	}
+	if resp.Type == "error" {
+		return nil, fmt.Errorf("%s", resp.Message)
+	}
+	data, _ := json.Marshal(resp.Data)
+	var status StatusData
+	json.Unmarshal(data, &status)
+	return &status, nil
+}
+
+type IPCServer struct {
+	daemon  *Daemon
+	ln      net.Listener
+	started time.Time
+}
+
+func NewIPCServer(d *Daemon) *IPCServer {
+	return &IPCServer{daemon: d, started: time.Now()}
+}
+
+func (s *IPCServer) Listen(addr string) error {
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return fmt.Errorf("ipc listen %s: %w", addr, err)
+	}
+	s.ln = ln
+	log.Printf("IPC server listening on %s", addr)
+
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				select {
+				case <-s.daemon.ctx.Done():
+					return
+				default:
+					log.Printf("ipc accept: %v", err)
+					continue
+				}
+			}
+			go s.handleConn(conn)
+		}
+	}()
+	return nil
+}
+
+func (s *IPCServer) Addr() string {
+	if s.ln != nil {
+		return s.ln.Addr().String()
+	}
+	return ""
+}
+
+func (s *IPCServer) Close() error {
+	if s.ln != nil {
+		return s.ln.Close()
+	}
+	return nil
+}
+
+func (s *IPCServer) handleConn(conn net.Conn) {
+	defer conn.Close()
+
+	scanner := bufio.NewScanner(conn)
+	if !scanner.Scan() {
+		return
+	}
+
+	var msg IPCMessage
+	if err := json.Unmarshal(scanner.Bytes(), &msg); err != nil {
+		s.writeResponse(conn, IPCResponse{Type: "error", Message: "invalid json"})
+		return
+	}
+
+	switch msg.Type {
+	case "ping":
+		s.writeResponse(conn, IPCResponse{Type: "ok", Message: "pong"})
+
+	case "add":
+		rule := config.Rule{
+			Name:       msg.Name,
+			LocalAddr:  msg.LocalAddr,
+			RemoteAddr: msg.RemoteAddr,
+			Protocol:   msg.Protocol,
+			Mode:       msg.Mode,
+		}
+		if err := s.daemon.AddRule(rule); err != nil {
+			s.writeResponse(conn, IPCResponse{Type: "error", Message: err.Error()})
+		} else {
+			s.writeResponse(conn, IPCResponse{Type: "ok", Message: "rule added"})
+		}
+
+	case "remove":
+		if msg.Name == "" {
+			s.writeResponse(conn, IPCResponse{Type: "error", Message: "name is required"})
+			return
+		}
+		if err := s.daemon.RemoveRule(msg.Name); err != nil {
+			s.writeResponse(conn, IPCResponse{Type: "error", Message: err.Error()})
+		} else {
+			s.writeResponse(conn, IPCResponse{Type: "ok", Message: "rule removed"})
+		}
+
+	case "list":
+		rules := s.daemon.ListRuleDTOs()
+		s.writeResponse(conn, IPCResponse{Type: "ok", Data: rules})
+
+	case "status":
+		rules := s.daemon.ListRuleDTOs()
+		var totalConn int64
+		for _, r := range rules {
+			totalConn += r.ConnCount
+		}
+		s.writeResponse(conn, IPCResponse{
+			Type: "ok",
+			Data: StatusData{
+				Uptime:      time.Since(s.started).String(),
+				RuleCount:   len(rules),
+				Connections: totalConn,
+				Rules:       rules,
+			},
+		})
+
+	default:
+		s.writeResponse(conn, IPCResponse{Type: "error", Message: fmt.Sprintf("unknown command: %s", msg.Type)})
+	}
+}
+
+func (s *IPCServer) writeResponse(conn net.Conn, resp IPCResponse) {
+	data, err := json.Marshal(resp)
+	if err != nil {
+		return
+	}
+	data = append(data, '\n')
+	conn.Write(data)
+}
