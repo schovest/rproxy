@@ -8,30 +8,30 @@ import (
 
 func TestParseValidConfig(t *testing.T) {
 	tomlContent := `
-[server]
-control_addr = "127.0.0.1:9527"
-pid_file = "/tmp/rproxy.pid"
+	[server]
+	control_addr = "127.0.0.1:9527"
+	pid_file = "/tmp/rproxy.pid"
 
-[[rules]]
-name = "ip-rule"
-local_addr = "127.0.0.1:8080"
-remote_addr = "192.168.1.100:80"
-protocol = "tcp"
-mode = "ip"
+	[[rules]]
+	name = "ip-rule"
+	local_addr = "127.0.0.1:8080"
+	remote_addr = "192.168.1.100:80"
+	protocol = "tcp"
+	mode = "ip"
 
-[[rules]]
-name = "domain-rule"
-local_addr = "127.0.0.1:8081"
-remote_addr = "example.com:443"
-protocol = "tcp"
-mode = "domain"
+	[[rules]]
+	name = "domain-rule"
+	local_addr = "127.0.0.1:8081"
+	remote_addr = "example.com:443"
+	protocol = "tcp"
+	mode = "domain"
 
-[[rules]]
-name = "udp-rule"
-local_addr = "127.0.0.1:5353"
-remote_addr = "8.8.8.8:53"
-protocol = "udp"
-`
+	[[rules]]
+	name = "udp-rule"
+	local_addr = "127.0.0.1:5353"
+	remote_addr = "8.8.8.8:53"
+	protocol = "udp"
+	`
 	tmpDir := t.TempDir()
 	configPath := filepath.Join(tmpDir, "config.toml")
 	if err := os.WriteFile(configPath, []byte(tomlContent), 0644); err != nil {
@@ -109,18 +109,20 @@ func TestParseMissingFile(t *testing.T) {
 
 func TestParseInvalidProtocol(t *testing.T) {
 	tomlContent := `
-[server]
-control_addr = "127.0.0.1:9527"
+	[server]
+	control_addr = "127.0.0.1:9527"
 
-[[rules]]
-name = "bad"
-local_addr = "127.0.0.1:8080"
-remote_addr = "1.2.3.4:80"
-protocol = "invalid"
-`
+	[[rules]]
+	name = "bad"
+	local_addr = "127.0.0.1:8080"
+	remote_addr = "1.2.3.4:80"
+	protocol = "invalid"
+	`
 	tmpDir := t.TempDir()
 	configPath := filepath.Join(tmpDir, "config.toml")
-	os.WriteFile(configPath, []byte(tomlContent), 0644)
+	if err := os.WriteFile(configPath, []byte(tomlContent), 0644); err != nil {
+		t.Fatal(err)
+	}
 
 	_, err := Parse(configPath)
 	if err == nil {

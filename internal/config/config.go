@@ -40,6 +40,9 @@ func Parse(path string) (*Config, error) {
 	if cfg.Server.ControlAddr == "" {
 		cfg.Server.ControlAddr = "127.0.0.1:9527"
 	}
+	if cfg.Server.PidFile == "" {
+		cfg.Server.PidFile = os.TempDir() + "/rproxy.pid"
+	}
 	for i := range cfg.Rules {
 		cfg.Rules[i].DetectMode()
 		if err := cfg.Rules[i].Validate(); err != nil {
@@ -80,10 +83,15 @@ func (r *Rule) Validate() error {
 	default:
 		return fmt.Errorf("protocol must be tcp or udp, got %q", r.Protocol)
 	}
+	switch r.Mode {
+	case "", "ip", "domain":
+	default:
+		return fmt.Errorf("mode must be ip or domain, got %q", r.Mode)
+	}
 	return nil
 }
 
-func (r Rule) Host() string {
+func (r *Rule) Host() string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return r.RemoteAddr
