@@ -7,7 +7,6 @@ import (
 	"log"
 	"net"
 	"sync"
-	"sync/atomic"
 
 	"rproxy/internal/plugin"
 )
@@ -19,12 +18,16 @@ type TCPProxy struct {
 	Plugins    *plugin.Chain
 
 	listener  net.Listener
-	connCount atomic.Int64
+	stats     ProxyStats
 	wg        sync.WaitGroup
 }
 
 func (p *TCPProxy) ConnCount() int64 {
-	return p.connCount.Load()
+	return p.stats.ConnCount()
+}
+
+func (p *TCPProxy) Stats() ProxyStatsSnapshot {
+	return p.stats.Snapshot()
 }
 
 func (p *TCPProxy) Serve(ctx context.Context, listener net.Listener) error {
@@ -61,8 +64,9 @@ func (p *TCPProxy) handleConn(ctx context.Context, local net.Conn) {
 	defer p.wg.Done()
 	defer local.Close()
 
-	p.connCount.Add(1)
-	defer p.connCount.Add(-1)
+	p.stats.IncConn()
+	p.stats.IncTotal()
+	defer p.stats.DecConn()
 
 	upstream, err := net.Dial("tcp", p.RemoteAddr)
 	if err != nil {
@@ -96,7 +100,7 @@ func (p *TCPProxy) handleConn(ctx context.Context, local net.Conn) {
 	go func() {
 		defer wg.Done()
 		defer cancel()
-		n, err := io.Copy(upstream, local)
+		n, err := copyCount(upstream, local, &p.stats, "in")
 		if err != nil && err != io.EOF {
 			log.Printf("[%s] copy local->upstream: %v (bytes=%d)", p.Name, err, n)
 		}
@@ -105,7 +109,7 @@ func (p *TCPProxy) handleConn(ctx context.Context, local net.Conn) {
 	go func() {
 		defer wg.Done()
 		defer cancel()
-		n, err := io.Copy(local, upstream)
+		n, err := copyCount(local, upstream, &p.stats, "out")
 		if err != nil && err != io.EOF {
 			log.Printf("[%s] copy upstream->local: %v (bytes=%d)", p.Name, err, n)
 		}
