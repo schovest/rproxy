@@ -2,7 +2,8 @@ package config
 
 import (
 	"fmt"
-	"net"
+	"log"
+	"net/url"
 	"os"
 	"strings"
 
@@ -18,6 +19,7 @@ type Rule struct {
 	Name       string   `toml:"name"`
 	LocalAddr  string   `toml:"local_addr"`
 	RemoteAddr string   `toml:"remote_addr"`
+	Upstream   string   `toml:"upstream"`
 	Protocol   string   `toml:"protocol"`
 	Mode       string   `toml:"mode"`
 	Plugins    []string `toml:"plugins"`
@@ -54,17 +56,7 @@ func Parse(path string) (*Config, error) {
 
 func (r *Rule) DetectMode() {
 	if r.Mode != "" {
-		return
-	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		r.Mode = "ip"
-		return
-	}
-	if net.ParseIP(host) != nil {
-		r.Mode = "ip"
-	} else {
-		r.Mode = "domain"
+		log.Println("WARNING: mode is deprecated and will be ignored")
 	}
 }
 
@@ -75,26 +67,44 @@ func (r *Rule) Validate() error {
 	if strings.TrimSpace(r.LocalAddr) == "" {
 		return fmt.Errorf("local_addr is required")
 	}
-	if strings.TrimSpace(r.RemoteAddr) == "" {
-		return fmt.Errorf("remote_addr is required")
-	}
 	switch r.Protocol {
 	case "tcp", "udp":
+		if strings.TrimSpace(r.RemoteAddr) == "" {
+			return fmt.Errorf("remote_addr is required for protocol %q", r.Protocol)
+		}
+		if strings.TrimSpace(r.Upstream) != "" {
+			return fmt.Errorf("upstream must not be set for protocol %q", r.Protocol)
+		}
+	case "http":
+		if strings.TrimSpace(r.Upstream) == "" {
+			return fmt.Errorf("upstream is required for protocol %q", r.Protocol)
+		}
+		u, err := url.Parse(r.Upstream)
+		if err != nil {
+			return fmt.Errorf("invalid upstream URL: %w", err)
+		}
+		if u.Scheme != "http" && u.Scheme != "https" {
+			return fmt.Errorf("upstream scheme must be http or https for protocol %q, got %q", r.Protocol, u.Scheme)
+		}
+		if strings.TrimSpace(r.RemoteAddr) != "" {
+			return fmt.Errorf("remote_addr must not be set for protocol %q", r.Protocol)
+		}
+	case "ws":
+		if strings.TrimSpace(r.Upstream) == "" {
+			return fmt.Errorf("upstream is required for protocol %q", r.Protocol)
+		}
+		u, err := url.Parse(r.Upstream)
+		if err != nil {
+			return fmt.Errorf("invalid upstream URL: %w", err)
+		}
+		if u.Scheme != "ws" && u.Scheme != "wss" {
+			return fmt.Errorf("upstream scheme must be ws or wss for protocol %q, got %q", r.Protocol, u.Scheme)
+		}
+		if strings.TrimSpace(r.RemoteAddr) != "" {
+			return fmt.Errorf("remote_addr must not be set for protocol %q", r.Protocol)
+		}
 	default:
-		return fmt.Errorf("protocol must be tcp or udp, got %q", r.Protocol)
-	}
-	switch r.Mode {
-	case "", "ip", "domain":
-	default:
-		return fmt.Errorf("mode must be ip or domain, got %q", r.Mode)
+		return fmt.Errorf("protocol must be one of tcp, udp, http, ws, got %q", r.Protocol)
 	}
 	return nil
-}
-
-func (r *Rule) Host() string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
 }
