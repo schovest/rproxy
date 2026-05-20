@@ -12,7 +12,7 @@ VERSION  ?= $(shell git describe --tags --dirty --always 2>/dev/null || echo dev
 COMMIT   ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 LDFLAGS  := -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT)
 
-.PHONY: all build clean test vet linux windows darwin build-ui build-ui-server dev-ui dev-ui-server build-frontend
+.PHONY: all build clean test vet linux windows darwin build-ui build-ui-server dev-ui dev-ui-server build-frontend build-all run-web
 
 all: linux windows darwin
 
@@ -87,9 +87,21 @@ dev-ui:
 dev-ui-server:
 	wails3 task dev:server
 
-## Build frontend assets only (no Wails needed)
+## Build full binary with UI (web-only mode, no Wails needed)
+build-all: build-frontend
+	@mkdir -p $(BUILD_DIR)
+	@cp -r frontend/dist internal/ui/frontend/ 2>/dev/null || true
+	GOOS=$(HOST_OS) GOARCH=$(HOST_ARCH) go build -ldflags "$(LDFLAGS)" -o $(BUILD_DIR)/$(BINARY) $(MAIN)
+
+## Build frontend assets and sync to embed location
 build-frontend:
 	cd frontend && npm run build
+	@mkdir -p internal/ui/frontend/dist
+	@cp -r frontend/dist/* internal/ui/frontend/dist/
+
+## Run web-only UI server (builds frontend if needed)
+run-web: build-all
+	$(BUILD_DIR)/$(BINARY) ui --web-only --listen 0.0.0.0:9528
 
 ## Remove build artifacts
 clean:

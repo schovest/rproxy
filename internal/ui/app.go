@@ -61,12 +61,6 @@ func parsePort(addr string) int {
 
 // startAPIServer starts an HTTP server serving both the API and static assets.
 func (a *App) startAPIServer(addr string) {
-	sub, err := fs.Sub(getAssets(), "frontend/dist")
-	if err != nil {
-		log.Printf("HTTP server: %v", err)
-		return
-	}
-
 	ruleSvc := NewRuleService(a.daemon, a)
 	statsSvc := NewStatsService(a.daemon, a)
 	logSvc := NewLogService(a)
@@ -75,10 +69,11 @@ func (a *App) startAPIServer(addr string) {
 	ws := NewWebServer(ruleSvc, statsSvc, logSvc, sysSvc, a)
 	apiHandler := ws.Handler()
 
+	frontendFS := getAssets()
 	mux := http.NewServeMux()
 	mux.Handle("/api/", apiHandler)
 	mux.Handle("/ws", apiHandler)
-	mux.Handle("/", http.FileServer(http.FS(sub)))
+	mux.Handle("/", http.FileServer(http.FS(frontendFS)))
 
 	log.Printf("HTTP server listening on %s", addr)
 	if err := http.ListenAndServe(addr, mux); err != nil {

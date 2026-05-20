@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"reflect"
+	"strings"
 
 	"rproxy/internal/logger"
 
@@ -24,126 +26,175 @@ func NewWebServer(ruleSvc *RuleService, statsSvc *StatsService, logSvc *LogServi
 
 func (ws *WebServer) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/api/rules/list", ws.handleRulesList)
-	mux.HandleFunc("/api/rules/add", ws.handleRulesAdd)
-	mux.HandleFunc("/api/rules/remove", ws.handleRulesRemove)
-	mux.HandleFunc("/api/rules/pause", ws.handleRulesPause)
-	mux.HandleFunc("/api/rules/resume", ws.handleRulesResume)
-	mux.HandleFunc("/api/stats/get", ws.handleStatsGet)
-	mux.HandleFunc("/api/logs/get", ws.handleLogsGet)
-	mux.HandleFunc("/api/system/status", ws.handleSystemStatus)
-	mux.HandleFunc("/api/system/export-config", ws.handleExportConfig)
-	mux.HandleFunc("/api/system/import-config", ws.handleImportConfig)
+
+	// RuleService
+	mux.HandleFunc("/api/RuleService/ListRules", ws.wrapToPOST(ws.handleCallBinding))
+	mux.HandleFunc("/api/RuleService/AddRule", ws.wrapToPOST(ws.handleCallBinding))
+	mux.HandleFunc("/api/RuleService/RemoveRule", ws.wrapToPOST(ws.handleCallBinding))
+	mux.HandleFunc("/api/RuleService/PauseRule", ws.wrapToPOST(ws.handleCallBinding))
+	mux.HandleFunc("/api/RuleService/ResumeRule", ws.wrapToPOST(ws.handleCallBinding))
+
+	// StatsService
+	mux.HandleFunc("/api/StatsService/GetStats", ws.wrapToPOST(ws.handleCallBinding))
+
+	// LogService
+	mux.HandleFunc("/api/LogService/GetLogs", ws.wrapToPOST(ws.handleCallBinding))
+
+	// SystemService
+	mux.HandleFunc("/api/SystemService/GetStatus", ws.wrapToPOST(ws.handleCallBinding))
+	mux.HandleFunc("/api/SystemService/Shutdown", ws.wrapToPOST(ws.handleCallBinding))
+	mux.HandleFunc("/api/SystemService/ExportConfig", ws.wrapToPOST(ws.handleCallBinding))
+	mux.HandleFunc("/api/SystemService/ImportConfig", ws.wrapToPOST(ws.handleCallBinding))
+
+	// WebSocket
 	mux.HandleFunc("/ws", ws.handleWebSocket)
+
 	return mux
 }
 
-func (ws *WebServer) handleRulesList(w http.ResponseWriter, r *http.Request) {
-	rules := ws.ruleSvc.ListRules()
-	writeJSON(w, http.StatusOK, map[string]interface{}{"result": rules})
+// wrapToPOST wraps a handler to only accept POST requests.
+func (ws *WebServer) wrapToPOST(fn http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+			return
+		}
+		fn(w, r)
+	}
 }
 
-func (ws *WebServer) handleRulesAdd(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Name       string `json:"name"`
-		LocalAddr  string `json:"localAddr"`
-		RemoteAddr string `json:"remoteAddr"`
-		Upstream   string `json:"upstream"`
-		Protocol   string `json:"protocol"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+// handleCallBinding handles the callBinding pattern: /api/{Service}/{Method}
+func (ws *WebServer) handleCallBinding(w http.ResponseWriter, r *http.Request) {
+	// Parse URL: /api/RuleService/ListRules → service=RuleService, method=ListRules
+	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/"), "/")
+	if len(parts) != 2 {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 		return
 	}
-	if err := ws.ruleSvc.AddRule(req.Name, req.LocalAddr, req.RemoteAddr, req.Upstream, req.Protocol); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]string{"result": "ok"})
-}
+	service, method := parts[0], parts[1]
 
-func (ws *WebServer) handleRulesRemove(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Name string `json:"name"`
+	// Parse body as JSON array of positional args
+	var args []interface{}
+	if r.Body != nil && r.ContentLength > 0 {
+		if err := json.NewDecoder(r.Body).Decode(&args); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid args: " + err.Error()})
+			return
+		}
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-		return
-	}
-	if err := ws.ruleSvc.RemoveRule(req.Name); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]string{"result": "ok"})
-}
 
-func (ws *WebServer) handleRulesPause(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Name string `json:"name"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-		return
-	}
-	if err := ws.ruleSvc.PauseRule(req.Name); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]string{"result": "ok"})
-}
-
-func (ws *WebServer) handleRulesResume(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Name string `json:"name"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-		return
-	}
-	if err := ws.ruleSvc.ResumeRule(req.Name); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]string{"result": "ok"})
-}
-
-func (ws *WebServer) handleStatsGet(w http.ResponseWriter, r *http.Request) {
-	stats := ws.statsSvc.GetStats()
-	writeJSON(w, http.StatusOK, map[string]interface{}{"result": stats})
-}
-
-func (ws *WebServer) handleLogsGet(w http.ResponseWriter, r *http.Request) {
-	logs := ws.logSvc.GetLogs()
-	writeJSON(w, http.StatusOK, map[string]interface{}{"result": logs})
-}
-
-func (ws *WebServer) handleSystemStatus(w http.ResponseWriter, r *http.Request) {
-	status := ws.sysSvc.GetStatus()
-	writeJSON(w, http.StatusOK, map[string]interface{}{"result": status})
-}
-
-func (ws *WebServer) handleExportConfig(w http.ResponseWriter, r *http.Request) {
-	config, err := ws.sysSvc.ExportConfig()
+	result, err := ws.dispatch(service, method, args)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"result": config})
+	// Return empty object when result is nil (void methods like Shutdown)
+	if result == nil {
+		writeJSON(w, http.StatusOK, map[string]interface{}{})
+		return
+	}
+	// nil slices serialize as null; replace with empty array for JS consumption
+	res := result
+	rv := reflect.ValueOf(result)
+	if rv.Kind() == reflect.Slice && rv.IsNil() {
+		res = reflect.MakeSlice(rv.Type(), 0, 0).Interface()
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"result": res})
 }
 
-func (ws *WebServer) handleImportConfig(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Content string `json:"content"`
+func (ws *WebServer) dispatch(service, method string, args []interface{}) (interface{}, error) {
+	switch service {
+	case "RuleService":
+		return ws.dispatchRuleService(method, args)
+	case "StatsService":
+		return ws.dispatchStatsService(method)
+	case "LogService":
+		return ws.dispatchLogService(method)
+	case "SystemService":
+		return ws.dispatchSystemService(method, args)
+	default:
+		return nil, nil
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-		return
+}
+
+func (ws *WebServer) dispatchRuleService(method string, args []interface{}) (interface{}, error) {
+	switch method {
+	case "ListRules":
+		return ws.ruleSvc.ListRules(), nil
+	case "AddRule":
+		if len(args) < 5 {
+			return nil, nil
+		}
+		err := ws.ruleSvc.AddRule(strArg(args, 0), strArg(args, 1), strArg(args, 2), strArg(args, 3), strArg(args, 4))
+		return nil, err
+	case "RemoveRule":
+		if len(args) < 1 {
+			return nil, nil
+		}
+		return nil, ws.ruleSvc.RemoveRule(strArg(args, 0))
+	case "PauseRule":
+		if len(args) < 1 {
+			return nil, nil
+		}
+		return nil, ws.ruleSvc.PauseRule(strArg(args, 0))
+	case "ResumeRule":
+		if len(args) < 1 {
+			return nil, nil
+		}
+		return nil, ws.ruleSvc.ResumeRule(strArg(args, 0))
 	}
-	if err := ws.sysSvc.ImportConfig(req.Content); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-		return
+	return nil, nil
+}
+
+func (ws *WebServer) dispatchStatsService(method string) (interface{}, error) {
+	switch method {
+	case "GetStats":
+		return ws.statsSvc.GetStats(), nil
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"result": "ok"})
+	return nil, nil
+}
+
+func (ws *WebServer) dispatchLogService(method string) (interface{}, error) {
+	switch method {
+	case "GetLogs":
+		return ws.logSvc.GetLogs(), nil
+	}
+	return nil, nil
+}
+
+func (ws *WebServer) dispatchSystemService(method string, args []interface{}) (interface{}, error) {
+	switch method {
+	case "GetStatus":
+		return ws.sysSvc.GetStatus(), nil
+	case "Shutdown":
+		ws.sysSvc.Shutdown()
+		return nil, nil
+	case "ExportConfig":
+		return ws.sysSvc.ExportConfig()
+	case "ImportConfig":
+		if len(args) < 1 {
+			return nil, nil
+		}
+		return nil, ws.sysSvc.ImportConfig(strArg(args, 0))
+	}
+	return nil, nil
+}
+
+// strArg safely extracts a string from a position in the args array.
+func strArg(args []interface{}, i int) string {
+	if i >= len(args) || args[i] == nil {
+		return ""
+	}
+	// JSON numbers decode as float64, so handle string conversion
+	s, ok := args[i].(string)
+	if ok {
+		return s
+	}
+	// Use reflect to get string representation for non-string types
+	rv := reflect.ValueOf(args[i])
+	if rv.Kind() == reflect.String {
+		return rv.String()
+	}
+	return ""
 }
 
 func (ws *WebServer) handleWebSocket(w http.ResponseWriter, r *http.Request) {
@@ -154,7 +205,6 @@ func (ws *WebServer) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	}
 	defer conn.CloseNow()
 
-	// Subscribe to log events
 	logCh := logger.Subscribe()
 	defer logger.Unsubscribe(logCh)
 
@@ -181,6 +231,7 @@ func (ws *WebServer) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 
 func writeJSON(w http.ResponseWriter, status int, v interface{}) {
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.WriteHeader(status)
 	json.NewEncoder(w).Encode(v)
 }
