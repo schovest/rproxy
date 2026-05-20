@@ -1,26 +1,37 @@
 [server]
-control_addr = "127.0.0.1:9527"
+control_addr = "0.0.0.0:9527"
 pid_file = "/tmp/rproxy.pid"
 
-# IP forwarding: direct L4 TCP to IP
+# L4 TCP transparent forwarding (domain auto-resolved)
 [[rules]]
-name = "direct-ip"
-local_addr = "127.0.0.1:8080"
-remote_addr = "192.168.1.100:80"
+name = "ssh-proxy"
+local_addr = "0.0.0.0:2222"
+remote_addr = "192.168.1.100:22"
 protocol = "tcp"
-mode = "ip"
 
-# Domain forwarding: DNS-resolve and connect, preserves Host header for nginx vhost
 [[rules]]
-name = "domain-web"
-local_addr = "127.0.0.1:8081"
-remote_addr = "example.com:80"
+name = "domain-tcp"
+local_addr = "0.0.0.0:8081"
+remote_addr = "example.com:443"
 protocol = "tcp"
-mode = "domain"
 
-# UDP forward (mode auto-detected as "ip" since 8.8.8.8 is an IP)
+# L4 UDP
 [[rules]]
 name = "dns-forward"
-local_addr = "127.0.0.1:5353"
+local_addr = "0.0.0.0:5353"
 remote_addr = "8.8.8.8:53"
 protocol = "udp"
+
+# L7 HTTP reverse proxy (local plaintext -> remote HTTPS)
+[[rules]]
+name = "google-proxy"
+local_addr = "0.0.0.0:8080"
+upstream = "https://google.com"
+protocol = "http"
+
+# L7 WebSocket reverse proxy (local WS -> remote WSS)
+[[rules]]
+name = "ws-proxy"
+local_addr = "0.0.0.0:9090"
+upstream = "wss://echo.example.com/ws"
+protocol = "ws"
