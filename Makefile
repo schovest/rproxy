@@ -12,7 +12,7 @@ VERSION  ?= $(shell git describe --tags --dirty --always 2>/dev/null || echo dev
 COMMIT   ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 LDFLAGS  := -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT)
 
-.PHONY: all build clean test vet linux windows darwin
+.PHONY: all build clean test vet linux windows darwin build-ui build-ui-server dev-ui dev-ui-server build-frontend
 
 all: linux windows darwin
 
@@ -70,6 +70,26 @@ test-race:
 ## Vet all packages
 vet:
 	go vet ./...
+
+## Build UI (desktop mode) - requires wails3 CLI
+build-ui:
+	wails3 task build
+
+## Build UI (web-only mode) - requires wails3 CLI
+build-ui-server:
+	wails3 task build:server
+
+## Run UI in dev mode - requires wails3 CLI
+dev-ui:
+	wails3 task dev
+
+## Run UI in web-only dev mode - requires wails3 CLI
+dev-ui-server:
+	wails3 task dev:server
+
+## Build frontend assets only (no Wails needed)
+build-frontend:
+	cd frontend && npm run build
 
 ## Remove build artifacts
 clean:
