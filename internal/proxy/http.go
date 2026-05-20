@@ -20,6 +20,7 @@ type HTTPProxy struct {
 	LocalAddr string
 	Upstream  string
 	Plugins   *plugin.Chain
+	Transport *http.Transport
 
 	server    *http.Server
 	connCount atomic.Int64
@@ -50,10 +51,14 @@ func (p *HTTPProxy) Serve(ctx context.Context, listener net.Listener) error {
 		}
 	}
 
-	rp.Transport = &http.Transport{
-		TLSClientConfig: &tls.Config{
-			MinVersion: tls.VersionTLS12,
-		},
+	if p.Transport != nil {
+		rp.Transport = p.Transport
+	} else {
+		rp.Transport = &http.Transport{
+			TLSClientConfig: &tls.Config{
+				MinVersion: tls.VersionTLS12,
+			},
+		}
 	}
 
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
