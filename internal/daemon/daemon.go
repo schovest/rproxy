@@ -122,6 +122,44 @@ func (d *Daemon) addRule(rule config.Rule) error {
 				log.Printf("[%s] udp proxy exited: %v", rule.Name, err)
 			}
 		}()
+
+	case "http":
+		l, err := net.Listen("tcp", rule.LocalAddr)
+		if err != nil {
+			return fmt.Errorf("listen %s: %w", rule.LocalAddr, err)
+		}
+		listener = l
+		httpProxy := &proxy.HTTPProxy{
+			Name:      rule.Name,
+			LocalAddr: rule.LocalAddr,
+			Upstream:  rule.Upstream,
+			Plugins:   d.buildPluginChain(rule),
+		}
+		pxy = httpProxy
+		go func() {
+			if err := httpProxy.Serve(d.ctx, l); err != nil && err != context.Canceled {
+				log.Printf("[%s] http proxy exited: %v", rule.Name, err)
+			}
+		}()
+
+	case "ws":
+		l, err := net.Listen("tcp", rule.LocalAddr)
+		if err != nil {
+			return fmt.Errorf("listen %s: %w", rule.LocalAddr, err)
+		}
+		listener = l
+		wsProxy := &proxy.WSProxy{
+			Name:      rule.Name,
+			LocalAddr: rule.LocalAddr,
+			Upstream:  rule.Upstream,
+			Plugins:   d.buildPluginChain(rule),
+		}
+		pxy = wsProxy
+		go func() {
+			if err := wsProxy.Serve(d.ctx, l); err != nil && err != context.Canceled {
+				log.Printf("[%s] ws proxy exited: %v", rule.Name, err)
+			}
+		}()
 	}
 
 	d.rules[rule.Name] = &RuleInfo{
@@ -129,7 +167,11 @@ func (d *Daemon) addRule(rule config.Rule) error {
 		Listener: listener,
 		Proxy:    pxy,
 	}
-	log.Printf("[%s] rule added: %s -> %s (%s)", rule.Name, rule.LocalAddr, rule.RemoteAddr, rule.Protocol)
+	dest := rule.RemoteAddr
+	if dest == "" {
+		dest = rule.Upstream
+	}
+	log.Printf("[%s] rule added: %s -> %s (%s)", rule.Name, rule.LocalAddr, dest, rule.Protocol)
 	return nil
 }
 
@@ -175,9 +217,9 @@ func (d *Daemon) ListRules() []RuleInfo {
 type RuleDTO struct {
 	Name       string `json:"name"`
 	LocalAddr  string `json:"local_addr"`
-	RemoteAddr string `json:"remote_addr"`
+	RemoteAddr string `json:"remote_addr,omitempty"`
+	Upstream   string `json:"upstream,omitempty"`
 	Protocol   string `json:"protocol"`
-	Mode       string `json:"mode"`
 	ConnCount  int64  `json:"conn_count"`
 }
 
@@ -193,7 +235,7 @@ func (d *Daemon) ListRuleDTOs() []RuleDTO {
 			LocalAddr:  info.Rule.LocalAddr,
 			RemoteAddr: info.Rule.RemoteAddr,
 			Protocol:   info.Rule.Protocol,
-			Mode:       info.Rule.Mode,
+			Upstream:   info.Rule.Upstream,
 			ConnCount:  info.Proxy.ConnCount(),
 		})
 	}
