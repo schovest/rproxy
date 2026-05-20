@@ -1,2 +1,13 @@
 import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
-export default { preprocess: vitePreprocess() };
+import path from 'path';
+
+export default {
+  preprocess: vitePreprocess(),
+  vite: {
+    resolve: {
+      alias: {
+        '$lib': path.resolve('./src/lib'),
+      },
+    },
+  },
+};
