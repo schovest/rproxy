@@ -103,6 +103,56 @@ Go 后端事件源
   Web 模式 → WebSocket (nhooyr.io/websocket)
 ```
 
+### HTTP API 接口规范（Web 模式）
+
+Web 模式下前端通过 HTTP 调用后端。接口遵循 callBinding 约定——与 Wails 桌面模式 bindings 保持一致的调用方式。
+
+**通用规范：**
+- 所有 API 端点仅接受 **POST** 请求
+- 请求体为 **JSON 数组**，元素是方法的**位置参数**
+- 成功响应：`{"result": <值>}`（void 方法返回 `{}`）
+- 失败响应：`{"error": "<错误消息>"}`
+- 所有响应包含 `Access-Control-Allow-Origin: *` 头
+
+**端点列表：**
+
+| 端点 | 参数（JSON 数组） | 返回值 |
+|------|-------------------|--------|
+| `POST /api/RuleService/ListRules` | `[]` | `RuleDTO[]` |
+| `POST /api/RuleService/AddRule` | `[name, localAddr, remoteAddr, upstream, protocol]` | void |
+| `POST /api/RuleService/RemoveRule` | `[name]` | void |
+| `POST /api/RuleService/PauseRule` | `[name]` | void |
+| `POST /api/RuleService/ResumeRule` | `[name]` | void |
+| `POST /api/StatsService/GetStats` | `[]` | `StatsSnapshot` |
+| `POST /api/LogService/GetLogs` | `[]` | `LogEntry[]` |
+| `POST /api/SystemService/GetStatus` | `[]` | `{uptime, ruleCount, version}` |
+| `POST /api/SystemService/Shutdown` | `[]` | void |
+| `POST /api/SystemService/ExportConfig` | `[]` | TOML 字符串 |
+| `POST /api/SystemService/ImportConfig` | `[tomlContent]` | void |
+
+**WebSocket 端点：**
+
+| 端点 | 方向 | 消息格式 |
+|------|------|----------|
+| `GET /ws` | 服务端→客户端 | `{"event":"log:entry","data":LogEntry}` |
+
+**前端调用示例（api.ts）：**
+```typescript
+// 列出所有规则
+api.rules.list()                         // → POST /api/RuleService/ListRules, body: []
+// 添加规则
+api.rules.add('ssh', ':2222', '1.2.3.4:22', '', 'tcp')
+  // → POST /api/RuleService/AddRule, body: ["ssh",":2222","1.2.3.4:22","","tcp"]
+// 获取系统状态
+api.system.status()                      // → POST /api/SystemService/GetStatus, body: []
+```
+
+**新增/修改后端 API 的步骤：**
+1. 在 `internal/ui/bindings.go` 中给对应 Service struct 添加方法
+2. 在 `internal/ui/webserver.go` 的 `Handler()` 中注册路由 `POST /api/{Service}/{Method}`
+3. 在 `dispatch{Service}Service()` 中添加 method case，解析 args 并调用 Service 方法
+4. 在 `frontend/src/lib/api.ts` 的 `api` 对象中添加对应的 `callBinding` 封装
+
 ### 前端状态管理
 
 ```

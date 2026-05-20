@@ -12,6 +12,39 @@ import (
 	"nhooyr.io/websocket"
 )
 
+// WebServer provides the HTTP API for web-only and hybrid modes.
+//
+// All API endpoints follow the callBinding convention, matching the frontend's
+// import('../bindings/rproxy/{Service}.js').{Method}(...args) pattern:
+//
+//	POST /api/{Service}/{Method}
+//	Body: JSON array of positional arguments
+//	Response: {"result": <value>} on success, {"error": "<message>"} on failure
+//
+// Endpoints:
+//
+//	RuleService:
+//	  ListRules   POST /api/RuleService/ListRules     body: []               → result: RuleDTO[]
+//	  AddRule     POST /api/RuleService/AddRule       body: [name, local, remote, upstream, protocol]
+//	  RemoveRule  POST /api/RuleService/RemoveRule    body: [name]
+//	  PauseRule   POST /api/RuleService/PauseRule     body: [name]
+//	  ResumeRule  POST /api/RuleService/ResumeRule    body: [name]
+//
+//	StatsService:
+//	  GetStats    POST /api/StatsService/GetStats      body: []               → result: StatsSnapshot
+//
+//	LogService:
+//	  GetLogs     POST /api/LogService/GetLogs         body: []               → result: LogEntry[]
+//
+//	SystemService:
+//	  GetStatus      POST /api/SystemService/GetStatus      body: []         → result: {uptime, ruleCount, version}
+//	  Shutdown       POST /api/SystemService/Shutdown       body: []
+//	  ExportConfig   POST /api/SystemService/ExportConfig   body: []         → result: string (TOML)
+//	  ImportConfig   POST /api/SystemService/ImportConfig   body: [tomlContent]
+//
+// WebSocket:
+//
+//	GET /ws → JSON messages: {"event":"log:entry","data":LogEntry}
 type WebServer struct {
 	ruleSvc  *RuleService
 	statsSvc *StatsService

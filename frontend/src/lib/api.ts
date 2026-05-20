@@ -1,4 +1,31 @@
 // frontend/src/lib/api.ts
+//
+// 统一 API 层 —— 封装桌面模式（Wails bindings）和 Web 模式（HTTP）的差异。
+//
+// ## 调用约定 (callBinding protocol)
+//
+// 所有后端方法调用统一为：
+//   POST /api/{Service}/{Method}
+//   Body: JSON 数组 —— 方法的**位置参数**列表
+//   Response: { "result": <值> } 成功，{ "error": "<消息>" } 失败
+//
+// 示例 —— 添加规则：
+//   callBinding('RuleService', 'AddRule', name, localAddr, remoteAddr, upstream, protocol)
+//   → POST /api/RuleService/AddRule
+//     Body: ["ssh-proxy","0.0.0.0:2222","192.168.1.100:22","","tcp"]
+//     Response: {}  (成功)
+//
+// ## 模式检测
+//
+// 桌面模式（isDesktop=true）：动态 import Wails 自动生成的 bindings JavaScript 文件
+//   import('../bindings/rproxy/{Service}.js').{Method}(...args)
+//
+// Web 模式（isDesktop=false）：发 HTTP 请求到同源 API 服务
+//
+// ## 类型映射
+//
+// Go 端 Service struct 的每个导出方法自动对应一个 API 方法。
+// 前端 TypeScript 接口（RuleDTO/StatsSnapshot/LogEntry）与 Go JSON 标签保持同步。
 
 export interface RuleDTO {
   name: string;
