@@ -1,0 +1,97 @@
+<script lang="ts">
+  import { rulesStore } from '$lib/stores/rules';
+
+  let { onclose } = $props<{ onclose: () => void }>();
+
+  let name = $state('');
+  let protocol = $state('tcp');
+  let localAddr = $state('');
+  let remoteAddr = $state('');
+  let upstream = $state('');
+  let error = $state('');
+  let submitting = $state(false);
+
+  let isL4 = $derived(protocol === 'tcp' || protocol === 'udp');
+
+  async function handleSubmit(e: Event) {
+    e.preventDefault();
+    error = '';
+    submitting = true;
+    try {
+      await rulesStore.add(name, localAddr, remoteAddr, upstream, protocol);
+      onclose();
+    } catch (err: any) {
+      error = err?.message || String(err);
+    } finally {
+      submitting = false;
+    }
+  }
+</script>
+
+{#if true}
+  <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
+  <div class="modal-backdrop" onclick={onclose} role="presentation"></div>
+  <div class="modal">
+    <div class="modal-header">
+      <h3>添加规则</h3>
+      <button class="modal-close" onclick={onclose}>✕</button>
+    </div>
+    <form onsubmit={handleSubmit}>
+      {#if error}
+        <div class="error-msg">{error}</div>
+      {/if}
+      <div class="form-group">
+        <label for="rule-name">名称</label>
+        <input id="rule-name" type="text" bind:value={name} placeholder="my-rule" required />
+      </div>
+      <div class="form-group">
+        <label for="rule-protocol">协议</label>
+        <select id="rule-protocol" bind:value={protocol}>
+          <option value="tcp">TCP</option>
+          <option value="udp">UDP</option>
+          <option value="http">HTTP</option>
+          <option value="ws">WebSocket</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="rule-local-addr">本地地址</label>
+        <input id="rule-local-addr" type="text" bind:value={localAddr} placeholder="0.0.0.0:8080" required />
+      </div>
+      {#if isL4}
+        <div class="form-group">
+          <label for="rule-remote-addr">远程地址</label>
+          <input id="rule-remote-addr" type="text" bind:value={remoteAddr} placeholder="192.168.1.100:80" />
+        </div>
+      {:else}
+        <div class="form-group">
+          <label for="rule-upstream">上游 URL</label>
+          <input id="rule-upstream" type="text" bind:value={upstream} placeholder={protocol === 'http' ? 'https://example.com' : 'wss://example.com/ws'} />
+        </div>
+      {/if}
+      <div class="form-actions">
+        <button type="button" class="btn" onclick={onclose}>取消</button>
+        <button type="submit" class="btn btn-primary" disabled={submitting}>{submitting ? '添加中...' : '添加规则'}</button>
+      </div>
+    </form>
+  </div>
+{/if}
+
+<style>
+  .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 100; }
+  .modal { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); background: var(--card-bg); border-radius: 12px; padding: 24px; width: 480px; max-width: 90vw; z-index: 101; border: 1px solid var(--border); }
+  .modal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+  .modal-header h3 { margin: 0; color: var(--text); }
+  .modal-close { background: none; border: none; color: var(--text-muted); font-size: 1.2rem; cursor: pointer; }
+  .modal-close:hover { color: var(--text); }
+  .form-group { margin-bottom: 12px; }
+  .form-group label { display: block; margin-bottom: 4px; font-size: 0.85rem; color: var(--text-muted); }
+  .form-group input, .form-group select { width: 100%; padding: 8px 12px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font-size: 0.9rem; }
+  .form-group input:focus, .form-group select:focus { outline: none; border-color: var(--accent); }
+  .form-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
+  .btn { padding: 8px 16px; border-radius: 6px; border: 1px solid var(--border); background: var(--card-bg); color: var(--text); cursor: pointer; font-size: 0.85rem; }
+  .btn:hover { background: var(--hover-bg); }
+  .btn-primary { background: var(--accent); color: white; border-color: var(--accent); }
+  .btn-primary:hover { opacity: 0.9; }
+  .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
+  .error-msg { background: rgba(239,68,68,0.1); color: var(--error); padding: 8px 12px; border-radius: 6px; margin-bottom: 12px; font-size: 0.85rem; }
+</style>
