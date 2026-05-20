@@ -16,7 +16,6 @@ type TCPProxy struct {
 	Name       string
 	LocalAddr  string
 	RemoteAddr string
-	Mode       string
 	Plugins    *plugin.Chain
 
 	listener  net.Listener
@@ -34,7 +33,7 @@ func (p *TCPProxy) Serve(ctx context.Context, listener net.Listener) error {
 		p.Plugins = plugin.NewChain()
 	}
 
-	log.Printf("[%s] TCP proxy started: %s -> %s (mode=%s)", p.Name, p.LocalAddr, p.RemoteAddr, p.Mode)
+	log.Printf("[%s] TCP proxy started: %s -> %s", p.Name, p.LocalAddr, p.RemoteAddr)
 
 	for {
 		select {
@@ -116,7 +115,6 @@ func (p *TCPProxy) handleConn(ctx context.Context, local net.Conn) {
 }
 
 // Close shuts down the listener and waits for all active connections to drain.
-// This may block until all connections complete or are closed by their peers.
 func (p *TCPProxy) Close() error {
 	if p.listener != nil {
 		err := p.listener.Close()

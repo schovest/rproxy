@@ -91,7 +91,6 @@ func (d *Daemon) addRule(rule config.Rule) error {
 			Name:       rule.Name,
 			LocalAddr:  rule.LocalAddr,
 			RemoteAddr: rule.RemoteAddr,
-			Mode:       rule.Mode,
 			Plugins:    d.buildPluginChain(rule),
 		}
 		pxy = tcpProxy
@@ -130,7 +129,7 @@ func (d *Daemon) addRule(rule config.Rule) error {
 		Listener: listener,
 		Proxy:    pxy,
 	}
-	log.Printf("[%s] rule added: %s -> %s (%s/%s)", rule.Name, rule.LocalAddr, rule.RemoteAddr, rule.Protocol, rule.Mode)
+	log.Printf("[%s] rule added: %s -> %s (%s)", rule.Name, rule.LocalAddr, rule.RemoteAddr, rule.Protocol)
 	return nil
 }
 
@@ -139,7 +138,6 @@ func (d *Daemon) AddRule(rule config.Rule) error {
 	if err := rule.Validate(); err != nil {
 		return err
 	}
-	rule.DetectMode()
 	return d.addRule(rule)
 }
 

@@ -43,7 +43,6 @@ func TestTCPProxy(t *testing.T) {
 		Name:       "test-tcp",
 		LocalAddr:  local.Addr().String(),
 		RemoteAddr: upstream.Addr().String(),
-		Mode:       "ip",
 	}
 	go tcpProxy.Serve(ctx, local)
 
@@ -102,7 +101,6 @@ func TestTCPProxyMultipleConnections(t *testing.T) {
 		Name:       "test-tcp-multi",
 		LocalAddr:  local.Addr().String(),
 		RemoteAddr: upstream.Addr().String(),
-		Mode:       "ip",
 	}
 	go tcpProxy.Serve(ctx, local)
 
@@ -155,7 +153,6 @@ func TestTCPProxyUpstreamRefused(t *testing.T) {
 		Name:       "test-tcp-refused",
 		LocalAddr:  local.Addr().String(),
 		RemoteAddr: "127.0.0.1:19999",
-		Mode:       "ip",
 	}
 	go tcpProxy.Serve(ctx, local)
 
