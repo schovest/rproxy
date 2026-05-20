@@ -8,30 +8,40 @@ import (
 
 func TestParseValidConfig(t *testing.T) {
 	tomlContent := `
-	[server]
-	control_addr = "127.0.0.1:9527"
-	pid_file = "/tmp/rproxy.pid"
+			[server]
+			control_addr = "127.0.0.1:9527"
+			pid_file = "/tmp/rproxy.pid"
 
-	[[rules]]
-	name = "ip-rule"
-	local_addr = "127.0.0.1:8080"
-	remote_addr = "192.168.1.100:80"
-	protocol = "tcp"
-	mode = "ip"
+			[[rules]]
+			name = "tcp-rule"
+			local_addr = "127.0.0.1:8080"
+			remote_addr = "192.168.1.100:80"
+			protocol = "tcp"
 
-	[[rules]]
-	name = "domain-rule"
-	local_addr = "127.0.0.1:8081"
-	remote_addr = "example.com:443"
-	protocol = "tcp"
-	mode = "domain"
+			[[rules]]
+			name = "domain-rule"
+			local_addr = "127.0.0.1:8081"
+			remote_addr = "example.com:443"
+			protocol = "tcp"
 
-	[[rules]]
-	name = "udp-rule"
-	local_addr = "127.0.0.1:5353"
-	remote_addr = "8.8.8.8:53"
-	protocol = "udp"
-	`
+			[[rules]]
+			name = "udp-rule"
+			local_addr = "127.0.0.1:5353"
+			remote_addr = "8.8.8.8:53"
+			protocol = "udp"
+
+			[[rules]]
+			name = "http-rule"
+			local_addr = "127.0.0.1:8082"
+			upstream = "https://google.com"
+			protocol = "http"
+
+			[[rules]]
+			name = "ws-rule"
+			local_addr = "127.0.0.1:8083"
+			upstream = "wss://echo.example.com/ws"
+			protocol = "ws"
+			`
 	tmpDir := t.TempDir()
 	configPath := filepath.Join(tmpDir, "config.toml")
 	if err := os.WriteFile(configPath, []byte(tomlContent), 0644); err != nil {
@@ -46,57 +56,57 @@ func TestParseValidConfig(t *testing.T) {
 	if cfg.Server.ControlAddr != "127.0.0.1:9527" {
 		t.Errorf("ControlAddr = %q, want %q", cfg.Server.ControlAddr, "127.0.0.1:9527")
 	}
-	if len(cfg.Rules) != 3 {
-		t.Fatalf("got %d rules, want 3", len(cfg.Rules))
+	if len(cfg.Rules) != 5 {
+		t.Fatalf("got %d rules, want 5", len(cfg.Rules))
 	}
 
-	ipRule := cfg.Rules[0]
-	if ipRule.Name != "ip-rule" {
-		t.Errorf("rule[0].Name = %q", ipRule.Name)
+	tcpRule := cfg.Rules[0]
+	if tcpRule.Name != "tcp-rule" {
+		t.Errorf("rule[0].Name = %q, want tcp-rule", tcpRule.Name)
 	}
-	if ipRule.Mode != "ip" {
-		t.Errorf("rule[0].Mode = %q, want ip", ipRule.Mode)
+	if tcpRule.Protocol != "tcp" {
+		t.Errorf("rule[0].Protocol = %q, want tcp", tcpRule.Protocol)
 	}
-	if ipRule.Protocol != "tcp" {
-		t.Errorf("rule[0].Protocol = %q, want tcp", ipRule.Protocol)
+	if tcpRule.RemoteAddr != "192.168.1.100:80" {
+		t.Errorf("rule[0].RemoteAddr = %q", tcpRule.RemoteAddr)
 	}
 
 	domainRule := cfg.Rules[1]
-	if domainRule.Mode != "domain" {
-		t.Errorf("rule[1].Mode = %q, want domain", domainRule.Mode)
+	if domainRule.Name != "domain-rule" {
+		t.Errorf("rule[1].Name = %q, want domain-rule", domainRule.Name)
+	}
+	if domainRule.RemoteAddr != "example.com:443" {
+		t.Errorf("rule[1].RemoteAddr = %q", domainRule.RemoteAddr)
 	}
 
 	udpRule := cfg.Rules[2]
 	if udpRule.Protocol != "udp" {
 		t.Errorf("rule[2].Protocol = %q, want udp", udpRule.Protocol)
 	}
-}
-
-func TestModeAutoDetection(t *testing.T) {
-	tests := []struct {
-		name       string
-		remoteAddr string
-		mode       string
-		wantMode   string
-	}{
-		{"ipv4", "192.168.1.1:80", "", "ip"},
-		{"ipv6", "[::1]:80", "", "ip"},
-		{"domain", "example.com:443", "", "domain"},
-		{"localhost", "localhost:8080", "", "domain"},
-		{"explicit-ip-override", "example.com:80", "ip", "ip"},
+	if udpRule.RemoteAddr != "8.8.8.8:53" {
+		t.Errorf("rule[2].RemoteAddr = %q", udpRule.RemoteAddr)
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			r := Rule{
-				RemoteAddr: tt.remoteAddr,
-				Mode:       tt.mode,
-			}
-			r.DetectMode()
-			if r.Mode != tt.wantMode {
-				t.Errorf("DetectMode() = %q, want %q", r.Mode, tt.wantMode)
-			}
-		})
+	httpRule := cfg.Rules[3]
+	if httpRule.Name != "http-rule" {
+		t.Errorf("rule[3].Name = %q, want http-rule", httpRule.Name)
+	}
+	if httpRule.Protocol != "http" {
+		t.Errorf("rule[3].Protocol = %q, want http", httpRule.Protocol)
+	}
+	if httpRule.Upstream != "https://google.com" {
+		t.Errorf("rule[3].Upstream = %q, want https://google.com", httpRule.Upstream)
+	}
+
+	wsRule := cfg.Rules[4]
+	if wsRule.Name != "ws-rule" {
+		t.Errorf("rule[4].Name = %q, want ws-rule", wsRule.Name)
+	}
+	if wsRule.Protocol != "ws" {
+		t.Errorf("rule[4].Protocol = %q, want ws", wsRule.Protocol)
+	}
+	if wsRule.Upstream != "wss://echo.example.com/ws" {
+		t.Errorf("rule[4].Upstream = %q, want wss://echo.example.com/ws", wsRule.Upstream)
 	}
 }
 
@@ -109,15 +119,15 @@ func TestParseMissingFile(t *testing.T) {
 
 func TestParseInvalidProtocol(t *testing.T) {
 	tomlContent := `
-	[server]
-	control_addr = "127.0.0.1:9527"
+			[server]
+			control_addr = "127.0.0.1:9527"
 
-	[[rules]]
-	name = "bad"
-	local_addr = "127.0.0.1:8080"
-	remote_addr = "1.2.3.4:80"
-	protocol = "invalid"
-	`
+			[[rules]]
+			name = "bad"
+			local_addr = "127.0.0.1:8080"
+			remote_addr = "1.2.3.4:80"
+			protocol = "invalid"
+			`
 	tmpDir := t.TempDir()
 	configPath := filepath.Join(tmpDir, "config.toml")
 	if err := os.WriteFile(configPath, []byte(tomlContent), 0644); err != nil {
@@ -143,7 +153,26 @@ func TestRuleValidate(t *testing.T) {
 				LocalAddr:  "127.0.0.1:8080",
 				RemoteAddr: "1.2.3.4:80",
 				Protocol:   "tcp",
-				Mode:       "ip",
+			},
+			wantErr: false,
+		},
+		{
+			name: "valid http",
+			rule: Rule{
+				Name:      "r2",
+				LocalAddr: "127.0.0.1:8081",
+				Upstream:  "https://google.com",
+				Protocol:  "http",
+			},
+			wantErr: false,
+		},
+		{
+			name: "valid ws",
+			rule: Rule{
+				Name:      "r3",
+				LocalAddr: "127.0.0.1:8082",
+				Upstream:  "wss://echo.example.com/ws",
+				Protocol:  "ws",
 			},
 			wantErr: false,
 		},
@@ -157,20 +186,72 @@ func TestRuleValidate(t *testing.T) {
 			wantErr: true,
 		},
 		{
-			name: "missing local addr",
+			name: "tcp missing remote_addr",
 			rule: Rule{
-				Name:       "r1",
+				Name:      "r4",
+				LocalAddr: "127.0.0.1:8080",
+				Protocol:  "tcp",
+			},
+			wantErr: true,
+		},
+		{
+			name: "tcp with upstream not allowed",
+			rule: Rule{
+				Name:       "r5",
+				LocalAddr:  "127.0.0.1:8080",
 				RemoteAddr: "1.2.3.4:80",
+				Upstream:   "https://example.com",
 				Protocol:   "tcp",
 			},
 			wantErr: true,
 		},
 		{
-			name: "missing remote addr",
+			name: "http missing upstream",
 			rule: Rule{
-				Name:      "r1",
+				Name:      "r6",
 				LocalAddr: "127.0.0.1:8080",
-				Protocol:  "tcp",
+				Protocol:  "http",
+			},
+			wantErr: true,
+		},
+		{
+			name: "http with remote_addr not allowed",
+			rule: Rule{
+				Name:       "r7",
+				LocalAddr:  "127.0.0.1:8080",
+				RemoteAddr: "1.2.3.4:80",
+				Upstream:   "https://google.com",
+				Protocol:   "http",
+			},
+			wantErr: true,
+		},
+		{
+			name: "http wrong scheme (wss://)",
+			rule: Rule{
+				Name:      "r8",
+				LocalAddr: "127.0.0.1:8080",
+				Upstream:  "wss://example.com/ws",
+				Protocol:  "http",
+			},
+			wantErr: true,
+		},
+		{
+			name: "ws wrong scheme (https://)",
+			rule: Rule{
+				Name:      "r9",
+				LocalAddr: "127.0.0.1:8080",
+				Upstream:  "https://example.com",
+				Protocol:  "ws",
+			},
+			wantErr: true,
+		},
+		{
+			name: "invalid protocol",
+			rule: Rule{
+				Name:       "r10",
+				LocalAddr:  "127.0.0.1:8080",
+				RemoteAddr: "1.2.3.4:80",
+				Protocol:   "invalid",
 			},
 			wantErr: true,
 		},
