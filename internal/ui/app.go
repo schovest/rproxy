@@ -151,8 +151,20 @@ func (a *App) startHTTPServer(addr string) {
 		log.Printf("HTTP server: %v", err)
 		return
 	}
+
+	ruleSvc := NewRuleService(a.daemon, a)
+	statsSvc := NewStatsService(a.daemon, a)
+	logSvc := NewLogService(a)
+	sysSvc := NewSystemService(a.daemon, a)
+
+	ws := NewWebServer(ruleSvc, statsSvc, logSvc, sysSvc, a)
+	apiHandler := ws.Handler()
+
 	mux := http.NewServeMux()
+	mux.Handle("/api/", apiHandler)
+	mux.Handle("/ws", apiHandler)
 	mux.Handle("/", http.FileServer(http.FS(sub)))
+
 	log.Printf("HTTP server listening on %s", addr)
 	if err := http.ListenAndServe(addr, mux); err != nil {
 		log.Printf("HTTP server: %v", err)
