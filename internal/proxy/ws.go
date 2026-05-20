@@ -1,0 +1,141 @@
+package proxy
+
+import (
+	"context"
+	"log"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"sync/atomic"
+
+	"nhooyr.io/websocket"
+
+	"rproxy/internal/plugin"
+)
+
+type WSProxy struct {
+	Name      string
+	LocalAddr string
+	Upstream  string
+	Plugins   *plugin.Chain
+
+	server    *http.Server
+	connCount atomic.Int64
+	wg        sync.WaitGroup
+}
+
+func (p *WSProxy) ConnCount() int64 {
+	return p.connCount.Load()
+}
+
+func (p *WSProxy) Serve(ctx context.Context, listener net.Listener) error {
+	upstreamURL, err := url.Parse(p.Upstream)
+	if err != nil {
+		return err
+	}
+
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p.connCount.Add(1)
+		defer p.connCount.Add(-1)
+
+		p.wg.Add(1)
+		defer p.wg.Done()
+
+		// Accept client WS connection
+		clientConn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			log.Printf("[%s] ws accept: %v", p.Name, err)
+			return
+		}
+		defer clientConn.CloseNow()
+
+		// Build upstream URL with client path
+		targetURL := buildWSUpstreamURL(upstreamURL, r.URL)
+
+		// Dial upstream WS connection
+		upstreamConn, _, err := websocket.Dial(ctx, targetURL, nil)
+		if err != nil {
+			log.Printf("[%s] ws dial %s: %v", p.Name, targetURL, err)
+			return
+		}
+		defer upstreamConn.CloseNow()
+
+		// Bidirectional message proxy
+		var proxyWg sync.WaitGroup
+		proxyWg.Add(2)
+
+		go func() {
+			defer proxyWg.Done()
+			defer upstreamConn.Close(websocket.StatusNormalClosure, "")
+			for {
+				msgType, msg, err := clientConn.Read(ctx)
+				if err != nil {
+					break
+				}
+				if err := upstreamConn.Write(ctx, msgType, msg); err != nil {
+					break
+				}
+			}
+		}()
+
+		go func() {
+			defer proxyWg.Done()
+			defer clientConn.Close(websocket.StatusNormalClosure, "")
+			for {
+				msgType, msg, err := upstreamConn.Read(ctx)
+				if err != nil {
+					break
+				}
+				if err := clientConn.Write(ctx, msgType, msg); err != nil {
+					break
+				}
+			}
+		}()
+
+		proxyWg.Wait()
+	})
+
+	p.server = &http.Server{Handler: handler}
+
+	go func() {
+		<-ctx.Done()
+		p.server.Close()
+	}()
+
+	p.wg.Add(1)
+	defer p.wg.Done()
+
+	log.Printf("[%s] WS proxy started: %s -> %s", p.Name, p.LocalAddr, p.Upstream)
+	if err := p.server.Serve(listener); err != nil && err != http.ErrServerClosed {
+		return err
+	}
+	return nil
+}
+
+func (p *WSProxy) Close() error {
+	if p.server != nil {
+		err := p.server.Close()
+		p.wg.Wait()
+		return err
+	}
+	return nil
+}
+
+func buildWSUpstreamURL(upstream *url.URL, clientURL *url.URL) string {
+	var buf strings.Builder
+	buf.WriteString(upstream.Scheme)
+	buf.WriteString("://")
+	buf.WriteString(upstream.Host)
+	if upstream.Path != "" && upstream.Path != "/" {
+		buf.WriteString(singleJoiningSlash(upstream.Path, clientURL.Path))
+	} else {
+		buf.WriteString(clientURL.Path)
+	}
+	if clientURL.RawQuery != "" {
+		buf.WriteByte('?')
+		buf.WriteString(clientURL.RawQuery)
+	}
+	return buf.String()
+}
