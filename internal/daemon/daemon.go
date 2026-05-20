@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"log"
@@ -37,6 +38,7 @@ type Daemon struct {
 	ctx       context.Context
 	cancel    context.CancelFunc
 	pluginReg map[string]plugin.Plugin
+	startedAt time.Time
 }
 
 // New creates a new Daemon from a parsed Config.
@@ -48,6 +50,7 @@ func New(cfg *config.Config) *Daemon {
 		ctx:       ctx,
 		cancel:    cancel,
 		pluginReg: make(map[string]plugin.Plugin),
+		startedAt: time.Now(),
 	}
 }
 
@@ -206,6 +209,60 @@ func (d *Daemon) RemoveRule(name string) error {
 	return nil
 }
 
+// PauseRule stops a rule's listener and proxy but keeps it in the rules map
+// so it can be resumed later.
+func (d *Daemon) PauseRule(name string) error {
+	d.rulesMu.Lock()
+	defer d.rulesMu.Unlock()
+
+	info, exists := d.rules[name]
+	if !exists {
+		return fmt.Errorf("rule %q not found", name)
+	}
+	if err := info.Proxy.Close(); err != nil {
+		log.Printf("[%s] pause close: %v", name, err)
+	}
+	info.Listener = nil
+	info.StartedAt = time.Time{}
+	log.Printf("[%s] rule paused", name)
+	return nil
+}
+
+// ResumeRule restarts a previously paused rule.
+func (d *Daemon) ResumeRule(name string) error {
+	d.rulesMu.RLock()
+	info, exists := d.rules[name]
+	if !exists {
+		d.rulesMu.RUnlock()
+		return fmt.Errorf("rule %q not found", name)
+	}
+	rule := info.Rule
+	d.rulesMu.RUnlock()
+
+	d.rulesMu.Lock()
+	delete(d.rules, name)
+	d.rulesMu.Unlock()
+
+	return d.addRule(rule)
+}
+
+// GetStats returns proxy statistics for all rules.
+func (d *Daemon) GetStats() map[string]proxy.ProxyStatsSnapshot {
+	d.rulesMu.RLock()
+	defer d.rulesMu.RUnlock()
+
+	result := make(map[string]proxy.ProxyStatsSnapshot, len(d.rules))
+	for name, info := range d.rules {
+		result[name] = info.Proxy.Stats()
+	}
+	return result
+}
+
+// Uptime returns the duration since the daemon was created.
+func (d *Daemon) Uptime() time.Duration {
+	return time.Since(d.startedAt)
+}
+
 // ListRules returns a snapshot of all active rules.
 func (d *Daemon) ListRules() []RuleInfo {
 	d.rulesMu.RLock()
@@ -225,7 +282,11 @@ type RuleDTO struct {
 	RemoteAddr string `json:"remote_addr,omitempty"`
 	Upstream   string `json:"upstream,omitempty"`
 	Protocol   string `json:"protocol"`
+	Active     bool   `json:"active"`
 	ConnCount  int64  `json:"conn_count"`
+	BytesIn    int64  `json:"bytes_in"`
+	BytesOut   int64  `json:"bytes_out"`
+	ConnTotal  int64  `json:"conn_total"`
 }
 
 // ListRuleDTOs returns a JSON-safe snapshot of all active rules.
@@ -235,16 +296,57 @@ func (d *Daemon) ListRuleDTOs() []RuleDTO {
 
 	var result []RuleDTO
 	for _, info := range d.rules {
+		st := info.Proxy.Stats()
 		result = append(result, RuleDTO{
 			Name:       info.Rule.Name,
 			LocalAddr:  info.Rule.LocalAddr,
 			RemoteAddr: info.Rule.RemoteAddr,
 			Protocol:   info.Rule.Protocol,
 			Upstream:   info.Rule.Upstream,
-			ConnCount:  info.Proxy.ConnCount(),
+			Active:     info.Listener != nil,
+			ConnCount:  st.ConnCount,
+			BytesIn:    st.BytesIn,
+			BytesOut:   st.BytesOut,
+			ConnTotal:  st.ConnTotal,
 		})
 	}
 	return result
+}
+
+// ExportConfig serializes the current daemon configuration as TOML.
+func (d *Daemon) ExportConfig() (string, error) {
+	var buf bytes.Buffer
+	buf.WriteString("[server]\n")
+	buf.WriteString(fmt.Sprintf("control_addr = %q\n", d.cfg.Server.ControlAddr))
+	buf.WriteString(fmt.Sprintf("pid_file = %q\n\n", d.cfg.Server.PidFile))
+
+	for _, info := range d.ListRules() {
+		buf.WriteString("[[rules]]\n")
+		buf.WriteString(fmt.Sprintf("name = %q\n", info.Rule.Name))
+		buf.WriteString(fmt.Sprintf("local_addr = %q\n", info.Rule.LocalAddr))
+		if info.Rule.RemoteAddr != "" {
+			buf.WriteString(fmt.Sprintf("remote_addr = %q\n", info.Rule.RemoteAddr))
+		}
+		if info.Rule.Upstream != "" {
+			buf.WriteString(fmt.Sprintf("upstream = %q\n", info.Rule.Upstream))
+		}
+		buf.WriteString(fmt.Sprintf("protocol = %q\n\n", info.Rule.Protocol))
+	}
+	return buf.String(), nil
+}
+
+// ImportConfig replaces the current configuration with the provided TOML
+// content and restarts all rules.
+func (d *Daemon) ImportConfig(tomlContent string) error {
+	cfg, err := config.ParseString(tomlContent)
+	if err != nil {
+		return err
+	}
+	for _, info := range d.ListRules() {
+		d.RemoveRule(info.Rule.Name)
+	}
+	d.cfg = cfg
+	return d.Start()
 }
 
 // Shutdown gracefully stops all proxies and cancels the daemon context.

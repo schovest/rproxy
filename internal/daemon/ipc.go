@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"rproxy/internal/config"
+	"rproxy/internal/proxy"
 )
 
 type IPCMessage struct {
@@ -137,6 +138,42 @@ func (c *IPCClient) Status() (*StatusData, error) {
 	return &status, nil
 }
 
+func (c *IPCClient) PauseRule(name string) error {
+	resp, err := c.Send(IPCMessage{Type: "pause", Name: name})
+	if err != nil {
+		return err
+	}
+	if resp.Type == "error" {
+		return fmt.Errorf("%s", resp.Message)
+	}
+	return nil
+}
+
+func (c *IPCClient) ResumeRule(name string) error {
+	resp, err := c.Send(IPCMessage{Type: "resume", Name: name})
+	if err != nil {
+		return err
+	}
+	if resp.Type == "error" {
+		return fmt.Errorf("%s", resp.Message)
+	}
+	return nil
+}
+
+func (c *IPCClient) GetStats() (map[string]proxy.ProxyStatsSnapshot, error) {
+	resp, err := c.Send(IPCMessage{Type: "stats"})
+	if err != nil {
+		return nil, err
+	}
+	if resp.Type == "error" {
+		return nil, fmt.Errorf("%s", resp.Message)
+	}
+	data, _ := json.Marshal(resp.Data)
+	var stats map[string]proxy.ProxyStatsSnapshot
+	json.Unmarshal(data, &stats)
+	return stats, nil
+}
+
 type IPCServer struct {
 	daemon  *Daemon
 	ln      net.Listener
@@ -249,6 +286,32 @@ func (s *IPCServer) handleConn(conn net.Conn) {
 				Rules:       rules,
 			},
 		})
+
+	case "pause":
+		if msg.Name == "" {
+			s.writeResponse(conn, IPCResponse{Type: "error", Message: "name is required"})
+			return
+		}
+		if err := s.daemon.PauseRule(msg.Name); err != nil {
+			s.writeResponse(conn, IPCResponse{Type: "error", Message: err.Error()})
+		} else {
+			s.writeResponse(conn, IPCResponse{Type: "ok", Message: "rule paused"})
+		}
+
+	case "resume":
+		if msg.Name == "" {
+			s.writeResponse(conn, IPCResponse{Type: "error", Message: "name is required"})
+			return
+		}
+		if err := s.daemon.ResumeRule(msg.Name); err != nil {
+			s.writeResponse(conn, IPCResponse{Type: "error", Message: err.Error()})
+		} else {
+			s.writeResponse(conn, IPCResponse{Type: "ok", Message: "rule resumed"})
+		}
+
+	case "stats":
+		stats := s.daemon.GetStats()
+		s.writeResponse(conn, IPCResponse{Type: "ok", Data: stats})
 
 	default:
 		s.writeResponse(conn, IPCResponse{Type: "error", Message: fmt.Sprintf("unknown command: %s", msg.Type)})

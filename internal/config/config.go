@@ -54,6 +54,28 @@ func Parse(path string) (*Config, error) {
 	return &cfg, nil
 }
 
+// ParseString parses a TOML configuration from a string, applying the same
+// defaults and validation as Parse.
+func ParseString(content string) (*Config, error) {
+	var cfg Config
+	if err := toml.Unmarshal([]byte(content), &cfg); err != nil {
+		return nil, fmt.Errorf("parse config: %w", err)
+	}
+	if cfg.Server.ControlAddr == "" {
+		cfg.Server.ControlAddr = "127.0.0.1:9527"
+	}
+	if cfg.Server.PidFile == "" {
+		cfg.Server.PidFile = os.TempDir() + "/rproxy.pid"
+	}
+	for i := range cfg.Rules {
+		cfg.Rules[i].DetectMode()
+		if err := cfg.Rules[i].Validate(); err != nil {
+			return nil, fmt.Errorf("rule %q: %w", cfg.Rules[i].Name, err)
+		}
+	}
+	return &cfg, nil
+}
+
 func (r *Rule) DetectMode() {
 	if r.Mode != "" {
 		log.Println("WARNING: mode is deprecated and will be ignored")
