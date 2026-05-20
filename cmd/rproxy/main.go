@@ -15,7 +15,6 @@ import (
 
 var (
 	configPath  string
-	foreground  bool
 	controlAddr string
 )
 
@@ -29,7 +28,7 @@ func main() {
 
 var rootCmd = &cobra.Command{
 	Use:               "rproxy",
-	Short:             "A reverse proxy tool for TCP and UDP forwarding",
+	Short:             "A reverse proxy tool for TCP, UDP, HTTP, and WebSocket forwarding",
 	CompletionOptions: cobra.CompletionOptions{DisableDefaultCmd: true},
 }
 
@@ -68,19 +67,8 @@ var runCmd = &cobra.Command{
 
 		fmt.Printf("rproxy daemon started, control: %s\n", cfg.Server.ControlAddr)
 
-		if foreground {
-			d.WaitForSignal()
-			ipc.Close()
-			return nil
-		}
-
-		// Background: start signal handler
-		go func() {
-			d.WaitForSignal()
-			ipc.Close()
-			os.Exit(0)
-		}()
-
+		d.WaitForSignal()
+		ipc.Close()
 		return nil
 	},
 }
@@ -93,15 +81,15 @@ var addCmd = &cobra.Command{
 		local, _ := cmd.Flags().GetString("local")
 		remote, _ := cmd.Flags().GetString("remote")
 		proto, _ := cmd.Flags().GetString("proto")
-		mode, _ := cmd.Flags().GetString("mode")
+		upstream, _ := cmd.Flags().GetString("upstream")
 
 		client := daemon.NewIPCClient(getControlAddr())
 		return client.AddRule(config.Rule{
 			Name:       args[0],
 			LocalAddr:  local,
 			RemoteAddr: remote,
+			Upstream:   upstream,
 			Protocol:   proto,
-			Mode:       mode,
 		})
 	},
 }
@@ -130,9 +118,12 @@ var listCmd = &cobra.Command{
 			return nil
 		}
 		for _, r := range rules {
-			fmt.Printf("%-20s %-24s -> %-24s %s/%s\n",
-				r.Name, r.LocalAddr, r.RemoteAddr,
-				r.Protocol, r.Mode)
+			dest := r.RemoteAddr
+			if dest == "" {
+				dest = r.Upstream
+			}
+			fmt.Printf("%-20s %-24s -> %-32s %s\n",
+				r.Name, r.LocalAddr, dest, r.Protocol)
 		}
 		return nil
 	},
@@ -153,9 +144,12 @@ var statusCmd = &cobra.Command{
 		if len(status.Rules) > 0 {
 			fmt.Println("\nActive rules:")
 			for _, r := range status.Rules {
-				fmt.Printf("  %-20s %-24s -> %-24s %s/%s conns=%d\n",
-					r.Name, r.LocalAddr, r.RemoteAddr,
-					r.Protocol, r.Mode, r.ConnCount)
+				dest := r.RemoteAddr
+				if dest == "" {
+					dest = r.Upstream
+				}
+				fmt.Printf("  %-20s %-24s -> %-32s %s conns=%d\n",
+					r.Name, r.LocalAddr, dest, r.Protocol, r.ConnCount)
 			}
 		}
 		return nil
@@ -166,15 +160,13 @@ func init() {
 	rootCmd.AddCommand(runCmd, addCmd, removeCmd, listCmd, statusCmd)
 
 	runCmd.Flags().StringVarP(&configPath, "config", "c", "config.toml", "Config file path")
-	runCmd.Flags().BoolVarP(&foreground, "foreground", "f", false, "Run in foreground")
 	runCmd.Flags().StringVar(&controlAddr, "control", "", "Control address override")
 
 	addCmd.Flags().String("local", "", "Local listen address (required)")
-	addCmd.Flags().String("remote", "", "Remote target address (required)")
-	addCmd.Flags().String("proto", "tcp", "Protocol: tcp or udp")
-	addCmd.Flags().String("mode", "", "Forward mode: ip or domain (auto-detect if empty)")
+	addCmd.Flags().String("remote", "", "Remote target address")
+	addCmd.Flags().String("upstream", "", "Upstream URL (for http/ws, e.g. https://google.com)")
+	addCmd.Flags().String("proto", "tcp", "Protocol: tcp, udp, http, ws")
 	addCmd.MarkFlagRequired("local")
-	addCmd.MarkFlagRequired("remote")
 }
 
 func getControlAddr() string {
