@@ -26,7 +26,7 @@ protocol = "udp"
 [[rules]]
 name = "google-proxy"
 local_addr = "0.0.0.0:8080"
-upstream = "https://google.com"
+upstream = "https://www.google.com"
 protocol = "http"
 
 # L7 WebSocket reverse proxy (local WS -> remote WSS)
