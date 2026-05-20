@@ -16,8 +16,8 @@ type IPCMessage struct {
 	Name       string `json:"name,omitempty"`
 	LocalAddr  string `json:"local_addr,omitempty"`
 	RemoteAddr string `json:"remote_addr,omitempty"`
+	Upstream   string `json:"upstream,omitempty"`
 	Protocol   string `json:"protocol,omitempty"`
-	Mode       string `json:"mode,omitempty"`
 }
 
 type IPCResponse struct {
@@ -79,8 +79,8 @@ func (c *IPCClient) AddRule(rule config.Rule) error {
 		Name:       rule.Name,
 		LocalAddr:  rule.LocalAddr,
 		RemoteAddr: rule.RemoteAddr,
+		Upstream:   rule.Upstream,
 		Protocol:   rule.Protocol,
-		Mode:       rule.Mode,
 	})
 	if err != nil {
 		return err
@@ -211,7 +211,7 @@ func (s *IPCServer) handleConn(conn net.Conn) {
 			LocalAddr:  msg.LocalAddr,
 			RemoteAddr: msg.RemoteAddr,
 			Protocol:   msg.Protocol,
-			Mode:       msg.Mode,
+			Upstream:   msg.Upstream,
 		}
 		if err := s.daemon.AddRule(rule); err != nil {
 			s.writeResponse(conn, IPCResponse{Type: "error", Message: err.Error()})
