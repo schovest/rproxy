@@ -1,0 +1,41 @@
+import { writable } from 'svelte/store';
+import { api, onEvent, type RuleDTO } from '$lib/api';
+
+function createRulesStore() {
+  const { subscribe, set, update } = writable<RuleDTO[]>([]);
+
+  async function fetch() {
+    try {
+      const rules = await api.rules.list();
+      set(rules || []);
+    } catch (e) {
+      console.error('Failed to fetch rules:', e);
+    }
+  }
+
+  async function add(name: string, localAddr: string, remoteAddr: string, upstream: string, protocol: string) {
+    await api.rules.add(name, localAddr, remoteAddr, upstream, protocol);
+    await fetch();
+  }
+
+  async function remove(name: string) {
+    await api.rules.remove(name);
+    await fetch();
+  }
+
+  async function pause(name: string) {
+    await api.rules.pause(name);
+    await fetch();
+  }
+
+  async function resume(name: string) {
+    await api.rules.resume(name);
+    await fetch();
+  }
+
+  onEvent('rules:changed', () => fetch());
+
+  return { subscribe, set, update, fetch, add, remove, pause, resume };
+}
+
+export const rulesStore = createRulesStore();
