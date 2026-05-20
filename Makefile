@@ -1,0 +1,76 @@
+# rproxy Makefile — cross-platform build
+BINARY   := rproxy
+MAIN     := ./cmd/rproxy
+BUILD_DIR := build
+
+# Auto-detect host OS / Arch for default build
+HOST_OS   := $(shell go env GOOS)
+HOST_ARCH := $(shell go env GOARCH)
+
+# Build-time metadata
+VERSION  ?= $(shell git describe --tags --dirty --always 2>/dev/null || echo dev)
+COMMIT   ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
+LDFLAGS  := -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT)
+
+.PHONY: all build clean test vet linux windows darwin
+
+all: linux windows darwin
+
+## Build for host OS/Arch
+build: $(BUILD_DIR)/$(BINARY)-$(HOST_OS)-$(HOST_ARCH)$(if $(filter windows,$(HOST_OS)),.exe,)
+
+## Linux targets
+linux: linux-amd64 linux-arm64
+linux-amd64: $(BUILD_DIR)/$(BINARY)-linux-amd64
+linux-arm64: $(BUILD_DIR)/$(BINARY)-linux-arm64
+
+## Windows targets
+windows: windows-amd64 windows-arm64
+windows-amd64: $(BUILD_DIR)/$(BINARY)-windows-amd64.exe
+windows-arm64: $(BUILD_DIR)/$(BINARY)-windows-arm64.exe
+
+## macOS targets
+darwin: darwin-amd64 darwin-arm64
+darwin-amd64: $(BUILD_DIR)/$(BINARY)-darwin-amd64
+darwin-arm64: $(BUILD_DIR)/$(BINARY)-darwin-arm64
+
+## Build recipes
+$(BUILD_DIR)/$(BINARY)-linux-amd64:
+	@mkdir -p $(BUILD_DIR)
+	GOOS=linux   GOARCH=amd64 go build -ldflags "$(LDFLAGS)" -o $@ $(MAIN)
+
+$(BUILD_DIR)/$(BINARY)-linux-arm64:
+	@mkdir -p $(BUILD_DIR)
+	GOOS=linux   GOARCH=arm64 go build -ldflags "$(LDFLAGS)" -o $@ $(MAIN)
+
+$(BUILD_DIR)/$(BINARY)-windows-amd64.exe:
+	@mkdir -p $(BUILD_DIR)
+	GOOS=windows GOARCH=amd64 go build -ldflags "$(LDFLAGS)" -o $@ $(MAIN)
+
+$(BUILD_DIR)/$(BINARY)-windows-arm64.exe:
+	@mkdir -p $(BUILD_DIR)
+	GOOS=windows GOARCH=arm64 go build -ldflags "$(LDFLAGS)" -o $@ $(MAIN)
+
+$(BUILD_DIR)/$(BINARY)-darwin-amd64:
+	@mkdir -p $(BUILD_DIR)
+	GOOS=darwin  GOARCH=amd64 go build -ldflags "$(LDFLAGS)" -o $@ $(MAIN)
+
+$(BUILD_DIR)/$(BINARY)-darwin-arm64:
+	@mkdir -p $(BUILD_DIR)
+	GOOS=darwin  GOARCH=arm64 go build -ldflags "$(LDFLAGS)" -o $@ $(MAIN)
+
+## Run tests
+test:
+	go test -count=1 ./...
+
+## Run tests with race detector
+test-race:
+	go test -race -count=1 ./...
+
+## Vet all packages
+vet:
+	go vet ./...
+
+## Remove build artifacts
+clean:
+	rm -rf $(BUILD_DIR)

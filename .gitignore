@@ -1,10 +1,25 @@
 # Binary
 /rproxy
 
+# Build output
+/build/
+
 # IDE
 .idea/
 .vscode/
+*.swp
+*.swo
+*~
 
 # OS
 .DS_Store
 Thumbs.db
+
+# Config (user may put secrets here)
+config.toml
+
+# Superpowers
+.superpowers/
+
+# Go
+vendor/
