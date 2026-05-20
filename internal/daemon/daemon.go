@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"sync"
 	"syscall"
+	"time"
 
 	"rproxy/internal/config"
 	"rproxy/internal/plugin"
@@ -19,9 +20,11 @@ import (
 type RuleInfo struct {
 	Rule     config.Rule
 	Listener any // net.Listener for TCP, *net.UDPConn for UDP
+	StartedAt time.Time
 	Proxy    interface {
 		Close() error
 		ConnCount() int64
+		Stats() proxy.ProxyStatsSnapshot
 	}
 }
 
@@ -78,6 +81,7 @@ func (d *Daemon) addRule(rule config.Rule) error {
 	var pxy interface {
 		Close() error
 		ConnCount() int64
+		Stats() proxy.ProxyStatsSnapshot
 	}
 
 	switch rule.Protocol {
@@ -163,9 +167,10 @@ func (d *Daemon) addRule(rule config.Rule) error {
 	}
 
 	d.rules[rule.Name] = &RuleInfo{
-		Rule:     rule,
-		Listener: listener,
-		Proxy:    pxy,
+		Rule:      rule,
+		Listener:  listener,
+		StartedAt: time.Now(),
+		Proxy:     pxy,
 	}
 	dest := rule.RemoteAddr
 	if dest == "" {

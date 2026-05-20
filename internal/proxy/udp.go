@@ -6,7 +6,6 @@ import (
 	"log"
 	"net"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"rproxy/internal/plugin"
@@ -19,7 +18,7 @@ type UDPProxy struct {
 	Plugins    *plugin.Chain
 
 	conn      *net.UDPConn
-	connCount atomic.Int64
+	stats     ProxyStats
 	wg        sync.WaitGroup
 
 	clientMap   map[string]*udpSession
@@ -31,7 +30,11 @@ type udpSession struct {
 }
 
 func (p *UDPProxy) ConnCount() int64 {
-	return p.connCount.Load()
+	return p.stats.ConnCount()
+}
+
+func (p *UDPProxy) Stats() ProxyStatsSnapshot {
+	return p.stats.Snapshot()
 }
 
 func (p *UDPProxy) Serve(ctx context.Context, conn *net.UDPConn) error {
@@ -65,7 +68,8 @@ func (p *UDPProxy) Serve(ctx context.Context, conn *net.UDPConn) error {
 		data := make([]byte, n)
 		copy(data, buf[:n])
 
-		p.connCount.Add(1)
+		p.stats.IncConn()
+		p.stats.IncTotal()
 		p.wg.Add(1)
 		go p.handlePacket(ctx, conn, clientAddr, data)
 	}
@@ -73,7 +77,7 @@ func (p *UDPProxy) Serve(ctx context.Context, conn *net.UDPConn) error {
 
 func (p *UDPProxy) handlePacket(ctx context.Context, localConn *net.UDPConn, clientAddr *net.UDPAddr, data []byte) {
 	defer p.wg.Done()
-	defer p.connCount.Add(-1)
+	defer p.stats.DecConn()
 
 	key := clientAddr.String()
 
@@ -103,6 +107,8 @@ func (p *UDPProxy) handlePacket(ctx context.Context, localConn *net.UDPConn, cli
 
 	if _, err := session.remoteConn.Write(data); err != nil {
 		log.Printf("[%s] udp write upstream: %v", p.Name, err)
+	} else {
+		p.stats.AddBytesIn(int64(len(data)))
 	}
 }
 
@@ -115,6 +121,7 @@ func (p *UDPProxy) readFromUpstream(localConn *net.UDPConn, clientAddr *net.UDPA
 			break
 		}
 		localConn.WriteToUDP(buf[:n], clientAddr)
+		p.stats.AddBytesOut(int64(n))
 
 		p.clientMapMu.Lock()
 		// session exists: read deadline is still active

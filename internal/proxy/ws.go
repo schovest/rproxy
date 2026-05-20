@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"strings"
 	"sync"
-	"sync/atomic"
 
 	"nhooyr.io/websocket"
 
@@ -22,12 +21,16 @@ type WSProxy struct {
 	Plugins   *plugin.Chain
 
 	server    *http.Server
-	connCount atomic.Int64
+	stats     ProxyStats
 	wg        sync.WaitGroup
 }
 
 func (p *WSProxy) ConnCount() int64 {
-	return p.connCount.Load()
+	return p.stats.ConnCount()
+}
+
+func (p *WSProxy) Stats() ProxyStatsSnapshot {
+	return p.stats.Snapshot()
 }
 
 func (p *WSProxy) Serve(ctx context.Context, listener net.Listener) error {
@@ -37,8 +40,9 @@ func (p *WSProxy) Serve(ctx context.Context, listener net.Listener) error {
 	}
 
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		p.connCount.Add(1)
-		defer p.connCount.Add(-1)
+		p.stats.IncConn()
+		p.stats.IncTotal()
+		defer p.stats.DecConn()
 
 		p.wg.Add(1)
 		defer p.wg.Done()
@@ -77,6 +81,7 @@ func (p *WSProxy) Serve(ctx context.Context, listener net.Listener) error {
 				if err := upstreamConn.Write(ctx, msgType, msg); err != nil {
 					break
 				}
+				p.stats.AddBytesIn(int64(len(msg)))
 			}
 		}()
 
@@ -91,6 +96,7 @@ func (p *WSProxy) Serve(ctx context.Context, listener net.Listener) error {
 				if err := clientConn.Write(ctx, msgType, msg); err != nil {
 					break
 				}
+				p.stats.AddBytesOut(int64(len(msg)))
 			}
 		}()
 

@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"strings"
 	"sync"
-	"sync/atomic"
 
 	"rproxy/internal/plugin"
 )
@@ -23,12 +22,16 @@ type HTTPProxy struct {
 	Transport *http.Transport
 
 	server    *http.Server
-	connCount atomic.Int64
+	stats     ProxyStats
 	wg        sync.WaitGroup
 }
 
 func (p *HTTPProxy) ConnCount() int64 {
-	return p.connCount.Load()
+	return p.stats.ConnCount()
+}
+
+func (p *HTTPProxy) Stats() ProxyStatsSnapshot {
+	return p.stats.Snapshot()
 }
 
 func (p *HTTPProxy) Serve(ctx context.Context, listener net.Listener) error {
@@ -61,9 +64,20 @@ func (p *HTTPProxy) Serve(ctx context.Context, listener net.Listener) error {
 		}
 	}
 
+	rp.ModifyResponse = func(resp *http.Response) error {
+		if resp.ContentLength > 0 {
+			p.stats.AddBytesOut(resp.ContentLength)
+		}
+		return nil
+	}
+
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		p.connCount.Add(1)
-		defer p.connCount.Add(-1)
+		p.stats.IncConn()
+		p.stats.IncTotal()
+		defer p.stats.DecConn()
+		if r.ContentLength > 0 {
+			p.stats.AddBytesIn(r.ContentLength)
+		}
 		rp.ServeHTTP(w, r)
 	})
 
