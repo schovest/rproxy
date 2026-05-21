@@ -1,13 +1,15 @@
 <script lang="ts">
   import { rulesStore } from '$lib/stores/rules';
+  import type { RuleDTO } from '$lib/api';
 
-  let { onclose } = $props<{ onclose: () => void }>();
+  let { onclose, editRule = $bindable(undefined) }: { onclose: () => void; editRule?: RuleDTO } = $props();
 
-  let name = $state('');
-  let protocol = $state('tcp');
-  let localAddr = $state('');
-  let remoteAddr = $state('');
-  let upstream = $state('');
+  let isEditing = $derived(editRule !== undefined);
+  let name = $state(editRule?.name ?? '');
+  let protocol = $state(editRule?.protocol ?? 'tcp');
+  let localAddr = $state(editRule?.local_addr ?? '');
+  let remoteAddr = $state(editRule?.remote_addr ?? '');
+  let upstream = $state(editRule?.upstream ?? '');
   let error = $state('');
   let submitting = $state(false);
 
@@ -18,7 +20,11 @@
     error = '';
     submitting = true;
     try {
-      await rulesStore.add(name, localAddr, remoteAddr, upstream, protocol);
+      if (isEditing) {
+        await rulesStore.edit(editRule!.name, name, localAddr, remoteAddr, upstream, protocol);
+      } else {
+        await rulesStore.add(name, localAddr, remoteAddr, upstream, protocol);
+      }
       onclose();
     } catch (err: any) {
       error = err?.message || String(err);
@@ -33,7 +39,7 @@
   <div class="modal-backdrop" onclick={onclose} role="presentation"></div>
   <div class="modal">
     <div class="modal-header">
-      <h3>添加规则</h3>
+      <h3>{isEditing ? '编辑规则' : '添加规则'}</h3>
       <button class="modal-close" onclick={onclose}>✕</button>
     </div>
     <form onsubmit={handleSubmit}>
@@ -70,7 +76,9 @@
       {/if}
       <div class="form-actions">
         <button type="button" class="btn" onclick={onclose}>取消</button>
-        <button type="submit" class="btn btn-primary" disabled={submitting}>{submitting ? '添加中...' : '添加规则'}</button>
+        <button type="submit" class="btn btn-primary" disabled={submitting}>
+          {submitting ? (isEditing ? '保存中...' : '添加中...') : (isEditing ? '保存' : '添加规则')}
+        </button>
       </div>
     </form>
   </div>
