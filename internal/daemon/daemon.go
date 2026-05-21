@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/BurntSushi/toml"
+
 	"rproxy/internal/config"
 	"rproxy/internal/plugin"
 	"rproxy/internal/proxy"
@@ -29,28 +31,49 @@ type RuleInfo struct {
 	}
 }
 
+// noopProxy is a placeholder proxy used for rules that are loaded but
+// disabled/paused. It satisfies the Proxy interface to prevent nil-pointer
+// panics in ListRules/ListRuleDTOs.
+type noopProxy struct{}
+
+func (n *noopProxy) Close() error                    { return nil }
+func (n *noopProxy) ConnCount() int64                { return 0 }
+func (n *noopProxy) Stats() proxy.ProxyStatsSnapshot { return proxy.ProxyStatsSnapshot{} }
+
+// boolPtr returns a pointer to a bool value.
+func boolPtr(v bool) *bool {
+	return &v
+}
+
 // Daemon is the core runtime that manages rules, their lifecycle, and the
 // plugin registry.
 type Daemon struct {
-	cfg       *config.Config
-	rules     map[string]*RuleInfo
-	rulesMu   sync.RWMutex
-	ctx       context.Context
-	cancel    context.CancelFunc
-	pluginReg map[string]plugin.Plugin
-	startedAt time.Time
+	cfg        *config.Config
+	rules      map[string]*RuleInfo
+	rulesMu    sync.RWMutex
+	ctx        context.Context
+	cancel     context.CancelFunc
+	pluginReg  map[string]plugin.Plugin
+	startedAt  time.Time
+	configPath string
 }
 
-// New creates a new Daemon from a parsed Config.
-func New(cfg *config.Config) *Daemon {
+// New creates a new Daemon from a parsed Config. An optional config path can
+// be provided to enable auto-saving of rule changes back to the TOML file.
+func New(cfg *config.Config, configPath ...string) *Daemon {
+	cp := ""
+	if len(configPath) > 0 {
+		cp = configPath[0]
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Daemon{
-		cfg:       cfg,
-		rules:     make(map[string]*RuleInfo),
-		ctx:       ctx,
-		cancel:    cancel,
-		pluginReg: make(map[string]plugin.Plugin),
-		startedAt: time.Now(),
+		cfg:        cfg,
+		rules:      make(map[string]*RuleInfo),
+		ctx:        ctx,
+		cancel:     cancel,
+		pluginReg:  make(map[string]plugin.Plugin),
+		startedAt:  time.Now(),
+		configPath: cp,
 	}
 }
 
@@ -59,13 +82,26 @@ func (d *Daemon) Context() context.Context {
 	return d.ctx
 }
 
-// Start launches all rules from the daemon's configuration. Errors for
-// individual rules are logged as warnings; the daemon continues with the
-// rules that started successfully.
+// Start launches all rules from the daemon's configuration. Rules with
+// enabled=false are loaded into the rules map with a noopProxy so they appear
+// in listings but do not bind to the network. Errors for individual rules are
+// logged as warnings; the daemon continues with the rules that started
+// successfully.
 func (d *Daemon) Start() error {
 	for i := range d.cfg.Rules {
-		if err := d.addRule(d.cfg.Rules[i]); err != nil {
-			log.Printf("WARN: failed to start rule %q: %v", d.cfg.Rules[i].Name, err)
+		rule := d.cfg.Rules[i]
+		if !rule.IsEnabled() {
+			d.rulesMu.Lock()
+			d.rules[rule.Name] = &RuleInfo{
+				Rule:  rule,
+				Proxy: &noopProxy{},
+			}
+			d.rulesMu.Unlock()
+			log.Printf("[%s] rule loaded (disabled)", rule.Name)
+			continue
+		}
+		if err := d.addRule(rule); err != nil {
+			log.Printf("WARN: failed to start rule %q: %v", rule.Name, err)
 		}
 	}
 	log.Printf("daemon started with %d/%d rules active", len(d.rules), len(d.cfg.Rules))
@@ -183,40 +219,44 @@ func (d *Daemon) addRule(rule config.Rule) error {
 	return nil
 }
 
-// AddRule validates and adds a rule at runtime.
+// AddRule validates and adds a rule at runtime, then persists the config.
 func (d *Daemon) AddRule(rule config.Rule) error {
 	if err := rule.Validate(); err != nil {
 		return err
 	}
-	return d.addRule(rule)
+	if err := d.addRule(rule); err != nil {
+		return err
+	}
+	d.saveConfig()
+	return nil
 }
 
-// RemoveRule stops and removes a rule by name.
+// RemoveRule stops and removes a rule by name, then persists the config.
 func (d *Daemon) RemoveRule(name string) error {
 	d.rulesMu.Lock()
-	defer d.rulesMu.Unlock()
-
 	info, exists := d.rules[name]
 	if !exists {
+		d.rulesMu.Unlock()
 		return fmt.Errorf("rule %q not found", name)
 	}
-
 	if err := info.Proxy.Close(); err != nil {
 		log.Printf("[%s] close proxy: %v", name, err)
 	}
 	delete(d.rules, name)
 	log.Printf("[%s] rule removed", name)
+	d.rulesMu.Unlock()
+
+	d.saveConfig()
 	return nil
 }
 
 // PauseRule stops a rule's listener and proxy but keeps it in the rules map
-// so it can be resumed later.
+// so it can be resumed later. Updates Enabled=false and persists the config.
 func (d *Daemon) PauseRule(name string) error {
 	d.rulesMu.Lock()
-	defer d.rulesMu.Unlock()
-
 	info, exists := d.rules[name]
 	if !exists {
+		d.rulesMu.Unlock()
 		return fmt.Errorf("rule %q not found", name)
 	}
 	if err := info.Proxy.Close(); err != nil {
@@ -224,11 +264,16 @@ func (d *Daemon) PauseRule(name string) error {
 	}
 	info.Listener = nil
 	info.StartedAt = time.Time{}
+	info.Rule.Enabled = boolPtr(false)
 	log.Printf("[%s] rule paused", name)
+	d.rulesMu.Unlock()
+
+	d.saveConfig()
 	return nil
 }
 
-// ResumeRule restarts a previously paused rule.
+// ResumeRule restarts a previously paused rule. Updates Enabled=true and
+// persists the config.
 func (d *Daemon) ResumeRule(name string) error {
 	d.rulesMu.RLock()
 	info, exists := d.rules[name]
@@ -237,13 +282,18 @@ func (d *Daemon) ResumeRule(name string) error {
 		return fmt.Errorf("rule %q not found", name)
 	}
 	rule := info.Rule
+	rule.Enabled = boolPtr(true)
 	d.rulesMu.RUnlock()
 
 	d.rulesMu.Lock()
 	delete(d.rules, name)
 	d.rulesMu.Unlock()
 
-	return d.addRule(rule)
+	if err := d.addRule(rule); err != nil {
+		return err
+	}
+	d.saveConfig()
+	return nil
 }
 
 // GetStats returns proxy statistics for all rules.
@@ -330,13 +380,62 @@ func (d *Daemon) ExportConfig() (string, error) {
 		if info.Rule.Upstream != "" {
 			buf.WriteString(fmt.Sprintf("upstream = %q\n", info.Rule.Upstream))
 		}
-		buf.WriteString(fmt.Sprintf("protocol = %q\n\n", info.Rule.Protocol))
+		buf.WriteString(fmt.Sprintf("protocol = %q\n", info.Rule.Protocol))
+		if !info.Rule.IsEnabled() {
+			buf.WriteString("enabled = false\n")
+		}
+		buf.WriteString("\n")
 	}
 	return buf.String(), nil
 }
 
+// saveConfig serializes the daemon's current rules to the TOML config file at
+// configPath (if set). It uses an atomic write (tmp + rename) to avoid
+// truncation on failure.
+func (d *Daemon) saveConfig() {
+	if d.configPath == "" {
+		return
+	}
+
+	d.rulesMu.RLock()
+	rules := make([]config.Rule, 0, len(d.rules))
+	for _, info := range d.rules {
+		r := info.Rule
+		// Normalize enabled: omit when true (default in TOML) so the
+		// saved file stays clean for the common case.
+		if r.Enabled != nil && *r.Enabled == true {
+			r.Enabled = nil
+		}
+		rules = append(rules, r)
+	}
+	serverCfg := d.cfg.Server
+	d.rulesMu.RUnlock()
+
+	cfg := &config.Config{
+		Server: serverCfg,
+		Rules:  rules,
+	}
+
+	var buf bytes.Buffer
+	enc := toml.NewEncoder(&buf)
+	if err := enc.Encode(cfg); err != nil {
+		log.Printf("ERROR: failed to encode config: %v", err)
+		return
+	}
+
+	tmpPath := d.configPath + ".tmp"
+	if err := os.WriteFile(tmpPath, buf.Bytes(), 0644); err != nil {
+		log.Printf("ERROR: failed to write config tmp: %v", err)
+		return
+	}
+	if err := os.Rename(tmpPath, d.configPath); err != nil {
+		log.Printf("ERROR: failed to rename config: %v", err)
+		return
+	}
+}
+
 // ImportConfig replaces the current configuration with the provided TOML
-// content and restarts all rules.
+// content, restarts all rules, and persists the config.
 func (d *Daemon) ImportConfig(tomlContent string) error {
 	cfg, err := config.ParseString(tomlContent)
 	if err != nil {
@@ -346,7 +445,11 @@ func (d *Daemon) ImportConfig(tomlContent string) error {
 		d.RemoveRule(info.Rule.Name)
 	}
 	d.cfg = cfg
-	return d.Start()
+	if err := d.Start(); err != nil {
+		return err
+	}
+	d.saveConfig()
+	return nil
 }
 
 // Shutdown gracefully stops all proxies and cancels the daemon context.
