@@ -33,7 +33,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	app := ui.NewApp(cfg, version)
+	app := ui.NewApp(cfg, version, *configFile)
 	if err := app.Run(false, *listenAddr); err != nil {
 		fmt.Fprintf(os.Stderr, "run: %v\n", err)
 		os.Exit(1)

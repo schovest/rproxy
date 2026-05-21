@@ -22,7 +22,7 @@ var uiCmd = &cobra.Command{
 			return fmt.Errorf("parse config: %w", err)
 		}
 
-		app := ui.NewApp(cfg, version)
+		app := ui.NewApp(cfg, version, configPath)
 		return app.Run(true, uiListenAddr)
 	},
 }

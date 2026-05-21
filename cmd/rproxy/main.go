@@ -38,7 +38,7 @@ var runCmd = &cobra.Command{
 			cfg.Server.ControlAddr = controlAddr
 		}
 
-		d := daemon.New(cfg)
+		d := daemon.New(cfg, configPath)
 		if err := d.Start(); err != nil {
 			return fmt.Errorf("start daemon: %w", err)
 		}

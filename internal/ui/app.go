@@ -17,16 +17,21 @@ import (
 var assets embed.FS
 
 type App struct {
-	daemon  *daemon.Daemon
-	cfg     *config.Config
-	version string
-	ctx     context.Context
-	cancel  context.CancelFunc
+	daemon     *daemon.Daemon
+	cfg        *config.Config
+	version    string
+	ctx        context.Context
+	cancel     context.CancelFunc
+	configPath string
 }
 
-func NewApp(cfg *config.Config, version string) *App {
+func NewApp(cfg *config.Config, version string, configPath ...string) *App {
+	cp := ""
+	if len(configPath) > 0 {
+		cp = configPath[0]
+	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &App{cfg: cfg, version: version, ctx: ctx, cancel: cancel}
+	return &App{cfg: cfg, version: version, ctx: ctx, cancel: cancel, configPath: cp}
 }
 
 func (a *App) Version() string { return a.version }

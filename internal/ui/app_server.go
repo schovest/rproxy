@@ -14,7 +14,7 @@ import (
 
 func (a *App) Run(webOnly bool, listenAddr string) error {
 	// Start daemon
-	a.daemon = daemon.New(a.cfg)
+	a.daemon = daemon.New(a.cfg, a.configPath)
 	if err := a.daemon.Start(); err != nil {
 		return fmt.Errorf("start daemon: %w", err)
 	}

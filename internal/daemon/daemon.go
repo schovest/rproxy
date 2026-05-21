@@ -231,6 +231,36 @@ func (d *Daemon) AddRule(rule config.Rule) error {
 	return nil
 }
 
+// UpdateRule replaces an existing rule with a new configuration.
+func (d *Daemon) UpdateRule(originalName string, rule config.Rule) error {
+	if err := rule.Validate(); err != nil {
+		return err
+	}
+
+	// Stop the old rule
+	d.rulesMu.Lock()
+	info, exists := d.rules[originalName]
+	if !exists {
+		d.rulesMu.Unlock()
+		return fmt.Errorf("rule %q not found", originalName)
+	}
+	if info.Listener != nil {
+		if err := info.Proxy.Close(); err != nil {
+			log.Printf("[%s] close proxy for update: %v", originalName, err)
+		}
+	}
+	delete(d.rules, originalName)
+	d.rulesMu.Unlock()
+
+	// Start the new rule
+	if err := d.addRule(rule); err != nil {
+		return err
+	}
+
+	d.saveConfig()
+	return nil
+}
+
 // RemoveRule stops and removes a rule by name, then persists the config.
 func (d *Daemon) RemoveRule(name string) error {
 	d.rulesMu.Lock()
