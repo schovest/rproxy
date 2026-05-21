@@ -18,11 +18,12 @@ GO_TAGS  := server
 # Install prefix
 PREFIX   ?= /usr/local
 
-.PHONY: all build install clean test vet linux windows darwin \
+.PHONY: all build install uninstall clean test test-race vet linux windows darwin \
         build-ui build-ui-server dev-ui dev-ui-server \
         build-frontend build-all run-web help release
 
 # Default: build full binary with UI
+## Default target (same as build-all)
 all: build-all
 
 ## Build full binary with UI for current OS/Arch (default)
@@ -60,7 +61,7 @@ darwin: darwin-amd64 darwin-arm64
 darwin-amd64: $(BUILD_DIR)/$(BINARY)-darwin-amd64
 darwin-arm64: $(BUILD_DIR)/$(BINARY)-darwin-arm64
 
-## Build recipes (with server build tag for web UI support)
+# Build recipes (with server build tag for web UI support)
 $(BUILD_DIR)/$(BINARY)-linux-amd64:
 	@mkdir -p $(BUILD_DIR)
 	GOOS=linux   GOARCH=amd64 go build -tags "$(GO_TAGS)" -ldflags "$(LDFLAGS)" -o $@ $(MAIN)
@@ -127,11 +128,11 @@ run-web: build-all
 clean:
 	rm -rf $(BUILD_DIR)
 
-## Show help
+## Show this help
 help:
 	@echo "rproxy — cross-platform reverse proxy"
 	@echo ""
 	@echo "Usage: make <target>"
 	@echo ""
 	@echo "Targets:"
-	@grep -E '^## ' $(MAKEFILE_LIST) | sort | sed 's/## /  /'
+	@awk '/^## / {desc=$$0; sub(/^## /, "", desc); next} /^[a-zA-Z0-9_.-]+:/ {target=$$1; sub(/:$$/, "", target); if (desc != "") {printf "  %-20s %s\n", target, desc; desc=""}}' $(MAKEFILE_LIST)
