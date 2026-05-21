@@ -33,9 +33,14 @@ function createRulesStore() {
     await fetch();
   }
 
+  async function edit(originalName: string, name: string, localAddr: string, remoteAddr: string, upstream: string, protocol: string) {
+    await api.rules.update(originalName, name, localAddr, remoteAddr, upstream, protocol);
+    await fetch();
+  }
+
   onEvent('rules:changed', () => fetch());
 
-  return { subscribe, set, update, fetch, add, remove, pause, resume };
+  return { subscribe, set, update, fetch, add, edit, remove, pause, resume };
 }
 
 export const rulesStore = createRulesStore();

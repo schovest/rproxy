@@ -1,10 +1,12 @@
 <script lang="ts">
   import { rulesStore } from '$lib/stores/rules';
+  import type { RuleDTO } from '$lib/api';
   import RuleModal from '../components/RuleModal.svelte';
 
   let searchQuery = $state('');
   let protocolFilter = $state('');
   let showModal = $state(false);
+  let editingRule = $state<RuleDTO | undefined>(undefined);
 
   $effect(() => {
     rulesStore.fetch();
@@ -77,6 +79,7 @@
             {/if}
           </td>
           <td class="actions">
+            <button class="btn btn-sm" onclick={() => editingRule = rule}>编辑</button>
             {#if rule.active}
               <button class="btn btn-sm" onclick={() => rulesStore.pause(rule.name)}>暂停</button>
             {:else}
@@ -91,6 +94,9 @@
 
   {#if showModal}
     <RuleModal onclose={() => showModal = false} />
+  {/if}
+  {#if editingRule}
+    <RuleModal onclose={() => editingRule = undefined} editRule={editingRule} />
   {/if}
 </div>
 

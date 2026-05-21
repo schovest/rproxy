@@ -33,6 +33,7 @@ export interface RuleDTO {
   remote_addr?: string;
   upstream?: string;
   protocol: string;
+  enabled?: boolean;
   active: boolean;
   conn_count: number;
   bytes_in: number;
@@ -111,6 +112,8 @@ export const api = {
     remove: (name: string) => callBinding('RuleService', 'RemoveRule', name),
     pause: (name: string) => callBinding('RuleService', 'PauseRule', name),
     resume: (name: string) => callBinding('RuleService', 'ResumeRule', name),
+    update: (originalName: string, name: string, localAddr: string, remoteAddr: string, upstream: string, protocol: string) =>
+      callBinding('RuleService', 'UpdateRule', originalName, name, localAddr, remoteAddr, upstream, protocol),
   },
   stats: {
     get: (): Promise<StatsSnapshot> => callBinding('StatsService', 'GetStats'),
