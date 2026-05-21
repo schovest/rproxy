@@ -92,6 +92,10 @@ function ensureWebSocket(): void {
     scheduleReconnect();
     return;
   }
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
   ws.onopen = () => {
     reconnectDelay = 1000;
   };
@@ -113,8 +117,9 @@ function ensureWebSocket(): void {
     ws = null;
     scheduleReconnect();
   };
-  ws.onerror = () => {
-    // onclose will follow; let it handle reconnect
+  ws.onerror = (ev) => {
+    console.warn('websocket error', ev);
+    // onclose will follow; it handles reconnect
   };
 }
 
