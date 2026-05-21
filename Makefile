@@ -32,7 +32,7 @@ build-all: build-frontend
 	GOOS=$(HOST_OS) GOARCH=$(HOST_ARCH) go build -tags "$(GO_TAGS)" -ldflags "$(LDFLAGS)" -o $(BUILD_DIR)/$(BINARY) $(MAIN)
 
 ## Build CLI-only binary for host OS/Arch (no frontend build)
-build: $(BUILD_DIR)/$(BINARY)-$(HOST_OS)-$(HOST_ARCH)$(if $(filter windows,$(HOST_OS)),.exe,)
+build: build-frontend $(BUILD_DIR)/$(BINARY)-$(HOST_OS)-$(HOST_ARCH)$(if $(filter windows,$(HOST_OS)),.exe,)
 
 ## Install binary to PREFIX (default: /usr/local)
 install: build-all
