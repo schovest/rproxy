@@ -119,26 +119,18 @@ $(BUILD_DIR)/rproxy-desktop-linux-arm64:
 		GOOS=linux GOARCH=arm64 CGO_ENABLED=1 CC=aarch64-linux-gnu-gcc go build -tags "desktop" -ldflags "$(LDFLAGS)" -o $@ $(MAIN); \
 	fi
 
-## Windows desktop targets (requires MinGW-w64 for cross-compilation from Linux)
+## Windows desktop targets (pure Go, uses WebView2 via syscall)
 windows-desktop: windows-amd64-desktop windows-arm64-desktop
 windows-amd64-desktop: $(BUILD_DIR)/rproxy-desktop-windows-amd64.exe
 windows-arm64-desktop: $(BUILD_DIR)/rproxy-desktop-windows-arm64.exe
 
 $(BUILD_DIR)/rproxy-desktop-windows-amd64.exe:
-	@if ! command -v x86_64-w64-mingw32-gcc > /dev/null 2>&1; then \
-		echo "SKIP rproxy-desktop-windows-amd64: install mingw-w64 for Windows desktop cross-compilation"; \
-	else \
-		mkdir -p $(BUILD_DIR) && \
-		GOOS=windows GOARCH=amd64 CGO_ENABLED=1 CC=x86_64-w64-mingw32-gcc go build -tags "desktop" -ldflags "$(LDFLAGS) -H windowsgui" -o $@ $(MAIN); \
-	fi
+	@mkdir -p $(BUILD_DIR)
+	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -tags "desktop" -ldflags "$(LDFLAGS) -H windowsgui" -o $@ $(MAIN)
 
 $(BUILD_DIR)/rproxy-desktop-windows-arm64.exe:
-	@if ! command -v aarch64-w64-mingw32-gcc > /dev/null 2>&1; then \
-		echo "SKIP rproxy-desktop-windows-arm64: install mingw-w64-arm64 for Windows arm64 desktop cross-compilation"; \
-	else \
-		mkdir -p $(BUILD_DIR) && \
-		GOOS=windows GOARCH=arm64 CGO_ENABLED=1 CC=aarch64-w64-mingw32-gcc go build -tags "desktop" -ldflags "$(LDFLAGS) -H windowsgui" -o $@ $(MAIN); \
-	fi
+	@mkdir -p $(BUILD_DIR)
+	GOOS=windows GOARCH=arm64 CGO_ENABLED=0 go build -tags "desktop" -ldflags "$(LDFLAGS) -H windowsgui" -o $@ $(MAIN)
 
 # ── Dev & test ──
 
