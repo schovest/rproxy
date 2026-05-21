@@ -148,8 +148,30 @@ var statusCmd = &cobra.Command{
 	},
 }
 
+var updateCmd = &cobra.Command{
+	Use:   "update <name>",
+	Short: "Update a forwarding rule",
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		local, _ := cmd.Flags().GetString("local")
+		remote, _ := cmd.Flags().GetString("remote")
+		proto, _ := cmd.Flags().GetString("proto")
+		upstream, _ := cmd.Flags().GetString("upstream")
+		newName, _ := cmd.Flags().GetString("new-name")
+
+		client := daemon.NewIPCClient(getControlAddr())
+		return client.UpdateRule(args[0], config.Rule{
+			Name:       newName,
+			LocalAddr:  local,
+			RemoteAddr: remote,
+			Upstream:   upstream,
+			Protocol:   proto,
+		})
+	},
+}
+
 func init() {
-	rootCmd.AddCommand(runCmd, addCmd, removeCmd, listCmd, statusCmd)
+	rootCmd.AddCommand(runCmd, addCmd, removeCmd, listCmd, statusCmd, updateCmd)
 
 	runCmd.Flags().StringVarP(&configPath, "config", "c", "config.toml", "Config file path")
 	runCmd.Flags().StringVar(&controlAddr, "control", "", "Control address override")
@@ -159,6 +181,12 @@ func init() {
 	addCmd.Flags().String("upstream", "", "Upstream URL (for http/ws, e.g. https://google.com)")
 	addCmd.Flags().String("proto", "tcp", "Protocol: tcp, udp, http, ws")
 	addCmd.MarkFlagRequired("local")
+
+	updateCmd.Flags().String("local", "", "Local listen address")
+	updateCmd.Flags().String("remote", "", "Remote target address")
+	updateCmd.Flags().String("upstream", "", "Upstream URL (for http/ws)")
+	updateCmd.Flags().String("proto", "", "Protocol: tcp, udp, http, ws")
+	updateCmd.Flags().String("new-name", "", "New rule name (defaults to original)")
 }
 
 func getControlAddr() string {

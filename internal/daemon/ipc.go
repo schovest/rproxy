@@ -19,6 +19,7 @@ type IPCMessage struct {
 	RemoteAddr string `json:"remote_addr,omitempty"`
 	Upstream   string `json:"upstream,omitempty"`
 	Protocol   string `json:"protocol,omitempty"`
+	NewName    string `json:"new_name,omitempty"`
 }
 
 type IPCResponse struct {
@@ -78,6 +79,25 @@ func (c *IPCClient) AddRule(rule config.Rule) error {
 	resp, err := c.Send(IPCMessage{
 		Type:       "add",
 		Name:       rule.Name,
+		LocalAddr:  rule.LocalAddr,
+		RemoteAddr: rule.RemoteAddr,
+		Upstream:   rule.Upstream,
+		Protocol:   rule.Protocol,
+	})
+	if err != nil {
+		return err
+	}
+	if resp.Type == "error" {
+		return fmt.Errorf("%s", resp.Message)
+	}
+	return nil
+}
+
+func (c *IPCClient) UpdateRule(originalName string, rule config.Rule) error {
+	resp, err := c.Send(IPCMessage{
+		Type:       "update",
+		Name:       originalName,
+		NewName:    rule.Name,
 		LocalAddr:  rule.LocalAddr,
 		RemoteAddr: rule.RemoteAddr,
 		Upstream:   rule.Upstream,
@@ -312,6 +332,28 @@ func (s *IPCServer) handleConn(conn net.Conn) {
 	case "stats":
 		stats := s.daemon.GetStats()
 		s.writeResponse(conn, IPCResponse{Type: "ok", Data: stats})
+
+	case "update":
+		if msg.Name == "" {
+			s.writeResponse(conn, IPCResponse{Type: "error", Message: "original name is required"})
+			return
+		}
+		newName := msg.NewName
+		if newName == "" {
+			newName = msg.Name
+		}
+		rule := config.Rule{
+			Name:       newName,
+			LocalAddr:  msg.LocalAddr,
+			RemoteAddr: msg.RemoteAddr,
+			Protocol:   msg.Protocol,
+			Upstream:   msg.Upstream,
+		}
+		if err := s.daemon.UpdateRule(msg.Name, rule); err != nil {
+			s.writeResponse(conn, IPCResponse{Type: "error", Message: err.Error()})
+		} else {
+			s.writeResponse(conn, IPCResponse{Type: "ok", Message: "rule updated"})
+		}
 
 	default:
 		s.writeResponse(conn, IPCResponse{Type: "error", Message: fmt.Sprintf("unknown command: %s", msg.Type)})
