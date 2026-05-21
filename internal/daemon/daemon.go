@@ -362,6 +362,7 @@ type RuleDTO struct {
 	RemoteAddr string `json:"remote_addr,omitempty"`
 	Upstream   string `json:"upstream,omitempty"`
 	Protocol   string `json:"protocol"`
+	Enabled    bool   `json:"enabled"`
 	Active     bool   `json:"active"`
 	ConnCount  int64  `json:"conn_count"`
 	BytesIn    int64  `json:"bytes_in"`
@@ -383,6 +384,7 @@ func (d *Daemon) ListRuleDTOs() []RuleDTO {
 			RemoteAddr: info.Rule.RemoteAddr,
 			Protocol:   info.Rule.Protocol,
 			Upstream:   info.Rule.Upstream,
+			Enabled:    info.Rule.IsEnabled(),
 			Active:     info.Listener != nil,
 			ConnCount:  st.ConnCount,
 			BytesIn:    st.BytesIn,

@@ -37,6 +37,24 @@ func (s *RuleService) AddRule(name, localAddr, remoteAddr, upstream, protocol st
 	return nil
 }
 
+func (s *RuleService) UpdateRule(originalName, name, localAddr, remoteAddr, upstream, protocol string) error {
+	rule := config.Rule{
+		Name:       name,
+		LocalAddr:  localAddr,
+		RemoteAddr: remoteAddr,
+		Upstream:   upstream,
+		Protocol:   protocol,
+	}
+	if err := rule.Validate(); err != nil {
+		return err
+	}
+	if err := s.daemon.UpdateRule(originalName, rule); err != nil {
+		return err
+	}
+	s.app.EmitEvent(EventRulesChanged, nil)
+	return nil
+}
+
 func (s *RuleService) RemoveRule(name string) error {
 	if err := s.daemon.RemoveRule(name); err != nil {
 		return err
