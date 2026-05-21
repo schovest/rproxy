@@ -8,6 +8,9 @@ import (
 	"os/signal"
 	"syscall"
 
+	"rproxy/internal/daemon"
+	"rproxy/internal/logger"
+
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
@@ -18,61 +21,58 @@ func (a *App) Run(webOnly bool, listenAddr string) error {
 		return fmt.Errorf("start daemon: %w", err)
 	}
 
-	// Build Wails application options
-	opts := application.Options{
-		Name: "rproxy",
-		Assets: application.AssetOptions{
-			Handler: application.AssetFileServerFS(getAssets()),
-		},
-	}
+	// Always start internal HTTP API server (serves frontend + API + WebSocket)
+	internalAddr := "127.0.0.1:9529"
+	go a.startAPIServer(internalAddr)
+	go a.forwardLogs()
+	fmt.Printf("rproxy internal API on %s\n", internalAddr)
 
 	if webOnly {
-		opts.Server = application.ServerOptions{
-			Host: parseHost(listenAddr),
-			Port: parsePort(listenAddr),
+		// Server-only mode via desktop binary: no window, just HTTP
+		externalAddr := listenAddr
+		if externalAddr == "" {
+			externalAddr = "0.0.0.0:9528"
 		}
-	}
+		go a.startAPIServer(externalAddr)
+		fmt.Printf("rproxy UI server started on %s\n", externalAddr)
 
-	// Create Wails application
-	app := application.New(opts)
-
-	// Register services using Wails v3 NewService API
-	ruleSvc := NewRuleService(a.daemon, a)
-	statsSvc := NewStatsService(a.daemon, a)
-	logSvc := NewLogService(a)
-	sysSvc := NewSystemService(a.daemon, a)
-
-	app.RegisterService(application.NewService(ruleSvc))
-	app.RegisterService(application.NewService(statsSvc))
-	app.RegisterService(application.NewService(logSvc))
-	app.RegisterService(application.NewService(sysSvc))
-
-	// Start background goroutines
-	go a.pollStats(app)
-	go a.forwardLogs(app)
-
-	if !webOnly {
-		// Desktop mode — create window
-		app.Window.NewWithOptions(application.WebviewWindowOptions{
-			Title:  "rproxy",
-			Width:  1100,
-			Height: 750,
-			URL:    "/",
-		})
-
-		// Optionally also start HTTP server for remote access
-		if listenAddr != "" {
-			go a.startAPIServer(listenAddr)
-		}
-	}
-
-	// Handle OS signals for graceful shutdown
-	go func() {
 		sigCh := make(chan os.Signal, 1)
 		signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 		<-sigCh
 		a.daemon.Shutdown()
 		a.cancel()
+		return nil
+	}
+
+	// Desktop mode: open native window pointing to internal HTTP server
+	opts := application.Options{
+		Name: "rproxy",
+		Assets: application.AssetOptions{
+			Handler: application.AssetFileServerFS(getAssets()),
+		},
+		OnShutdown: func() {
+			a.daemon.Shutdown()
+			a.cancel()
+		},
+	}
+
+	app := application.New(opts)
+	app.Window.NewWithOptions(application.WebviewWindowOptions{
+		Title:  "rproxy",
+		Width:  1100,
+		Height: 750,
+		URL:    "http://" + internalAddr + "/",
+	})
+
+	// Optionally also start external HTTP server for remote browser access
+	if listenAddr != "" {
+		go a.startAPIServer(listenAddr)
+	}
+
+	go func() {
+		sigCh := make(chan os.Signal, 1)
+		signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+		<-sigCh
 		app.Quit()
 	}()
 
@@ -80,14 +80,22 @@ func (a *App) Run(webOnly bool, listenAddr string) error {
 }
 
 func (a *App) EmitEvent(name string, data interface{}) {
-	// In desktop mode, emit via Wails event system
-	// This is called from bindings, which also run in desktop mode
+	// In desktop mode, events are pushed via WebSocket
+	// (the HTTP server's handleWebSocket subscribes to logger directly)
 }
 
-func (a *App) pollStats(app *application.App) {
-	// Wails desktop stats polling — uses Wails event system
-}
-
-func (a *App) forwardLogs(app *application.App) {
-	// Wails desktop log forwarding — uses Wails event system
+func (a *App) forwardLogs() {
+	ch := logger.Subscribe()
+	defer logger.Unsubscribe(ch)
+	for {
+		select {
+		case <-a.ctx.Done():
+			return
+		case _, ok := <-ch:
+			if !ok {
+				return
+			}
+			// Logs forwarded to WebSocket clients via WebServer
+		}
+	}
 }
