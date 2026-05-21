@@ -15,9 +15,25 @@
 
   let isL4 = $derived(protocol === 'tcp' || protocol === 'udp');
 
+  $effect(() => {
+    if (protocol === 'tcp' || protocol === 'udp') {
+      upstream = '';
+    } else {
+      remoteAddr = '';
+    }
+  });
+
   async function handleSubmit(e: Event) {
     e.preventDefault();
     error = '';
+    if (remoteAddr !== '') {
+      const lastColon = remoteAddr.lastIndexOf(':');
+      const port = lastColon !== -1 ? parseInt(remoteAddr.slice(lastColon + 1), 10) : NaN;
+      if (lastColon === -1 || isNaN(port) || port < 0 || port > 65535) {
+        error = '远程地址格式错误，需为 host:port（端口 0-65535）';
+        return;
+      }
+    }
     submitting = true;
     try {
       if (isEditing) {

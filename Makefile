@@ -17,12 +17,12 @@ PREFIX   ?= /usr/local
 
 .PHONY: all build build-server build-desktop install uninstall \
         allarch \
-        linux linux-amd64-server linux-arm64-server \
+        linux linux-server linux-amd64-server linux-arm64-server \
         linux-desktop linux-amd64-desktop linux-arm64-desktop \
-        windows windows-amd64-server windows-arm64-server \
+        windows windows-server windows-amd64-server windows-arm64-server \
         windows-desktop windows-amd64-desktop windows-arm64-desktop \
         windows-desktop-debug windows-amd64-desktop-debug windows-arm64-desktop-debug \
-        darwin darwin-amd64-server darwin-arm64-server \
+        darwin darwin-server darwin-amd64-server darwin-arm64-server \
         test test-race vet clean help run-web build-frontend
 
 # Default: build both server + desktop
@@ -63,22 +63,25 @@ uninstall:
 	rm -f $(DESTDIR)$(PREFIX)/share/applications/rproxy.desktop
 
 ## Cross-compile all binaries for all platforms (server + desktop)
-allarch: linux linux-desktop windows windows-desktop darwin
+allarch: linux windows darwin
 
 # ── Server targets (pure Go, cross-compile anywhere) ──
 
-## Linux server targets
-linux: linux-amd64-server linux-arm64-server
+## Linux targets (server + desktop)
+linux: linux-server linux-desktop
+linux-server: linux-amd64-server linux-arm64-server
 linux-amd64-server: $(BUILD_DIR)/$(BINARY)-linux-amd64
 linux-arm64-server: $(BUILD_DIR)/$(BINARY)-linux-arm64
 
-## Windows server targets
-windows: windows-amd64-server windows-arm64-server
+## Windows targets (server + desktop)
+windows: windows-server windows-desktop
+windows-server: windows-amd64-server windows-arm64-server
 windows-amd64-server: $(BUILD_DIR)/$(BINARY)-windows-amd64.exe
 windows-arm64-server: $(BUILD_DIR)/$(BINARY)-windows-arm64.exe
 
-## macOS server targets
-darwin: darwin-amd64-server darwin-arm64-server
+## macOS targets (server + desktop)
+darwin: darwin-server darwin-desktop
+darwin-server: darwin-amd64-server darwin-arm64-server
 darwin-amd64-server: $(BUILD_DIR)/$(BINARY)-darwin-amd64
 darwin-arm64-server: $(BUILD_DIR)/$(BINARY)-darwin-arm64
 
