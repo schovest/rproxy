@@ -140,6 +140,91 @@ func TestParseInvalidProtocol(t *testing.T) {
 	}
 }
 
+func TestEnabledField(t *testing.T) {
+	t.Run("omitted defaults to true", func(t *testing.T) {
+		tomlContent := `
+			[server]
+			control_addr = "127.0.0.1:9527"
+
+			[[rules]]
+			name = "test"
+			local_addr = "127.0.0.1:8080"
+			remote_addr = "1.2.3.4:80"
+			protocol = "tcp"
+			`
+		cfg, err := ParseString(tomlContent)
+		if err != nil {
+			t.Fatalf("ParseString() error: %v", err)
+		}
+		if len(cfg.Rules) != 1 {
+			t.Fatalf("got %d rules, want 1", len(cfg.Rules))
+		}
+		if !cfg.Rules[0].IsEnabled() {
+			t.Error("expected rule to be enabled when omitted from TOML")
+		}
+		if cfg.Rules[0].Enabled == nil {
+			t.Error("expected Enabled to be non-nil after parsing (default applied)")
+		}
+		if !*cfg.Rules[0].Enabled {
+			t.Error("expected *Enabled to be true")
+		}
+	})
+
+	t.Run("explicit false", func(t *testing.T) {
+		tomlContent := `
+			[server]
+			control_addr = "127.0.0.1:9527"
+
+			[[rules]]
+			name = "test"
+			local_addr = "127.0.0.1:8080"
+			remote_addr = "1.2.3.4:80"
+			protocol = "tcp"
+			enabled = false
+			`
+		cfg, err := ParseString(tomlContent)
+		if err != nil {
+			t.Fatalf("ParseString() error: %v", err)
+		}
+		if len(cfg.Rules) != 1 {
+			t.Fatalf("got %d rules, want 1", len(cfg.Rules))
+		}
+		if cfg.Rules[0].IsEnabled() {
+			t.Error("expected rule to be disabled when enabled = false in TOML")
+		}
+		if cfg.Rules[0].Enabled == nil {
+			t.Error("expected Enabled to be non-nil when explicitly set to false")
+		}
+		if *cfg.Rules[0].Enabled {
+			t.Error("expected *Enabled to be false")
+		}
+	})
+
+	t.Run("explicit true", func(t *testing.T) {
+		tomlContent := `
+			[server]
+			control_addr = "127.0.0.1:9527"
+
+			[[rules]]
+			name = "test"
+			local_addr = "127.0.0.1:8080"
+			remote_addr = "1.2.3.4:80"
+			protocol = "tcp"
+			enabled = true
+			`
+		cfg, err := ParseString(tomlContent)
+		if err != nil {
+			t.Fatalf("ParseString() error: %v", err)
+		}
+		if len(cfg.Rules) != 1 {
+			t.Fatalf("got %d rules, want 1", len(cfg.Rules))
+		}
+		if !cfg.Rules[0].IsEnabled() {
+			t.Error("expected rule to be enabled when enabled = true in TOML")
+		}
+	})
+}
+
 func TestRuleValidate(t *testing.T) {
 	tests := []struct {
 		name    string
