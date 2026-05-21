@@ -2,7 +2,7 @@
 /rproxy
 
 # Build output
-/build/rproxy-*
+/build
 
 # IDE
 .idea/
