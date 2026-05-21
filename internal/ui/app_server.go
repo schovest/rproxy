@@ -29,7 +29,7 @@ func (a *App) Run(webOnly bool, listenAddr string) error {
 	go a.forwardLogs()
 
 	// Start API server
-	go a.startAPIServer(addr)
+	go a.startAPIServer(addr, nil)
 
 	fmt.Printf("rproxy UI server started on %s\n", addr)
 

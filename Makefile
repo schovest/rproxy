@@ -17,6 +17,7 @@ PREFIX   ?= /usr/local
 
 .PHONY: all build build-server build-desktop install uninstall \
         allarch linux linux-desktop windows windows-desktop darwin \
+        windows-desktop-debug \
         test test-race vet clean help run-web build-frontend
 
 # Default: build both server + desktop
@@ -132,6 +133,19 @@ $(BUILD_DIR)/rproxy-desktop-windows-arm64.exe:
 	@mkdir -p $(BUILD_DIR)
 	GOOS=windows GOARCH=arm64 CGO_ENABLED=0 go build -tags "desktop" -ldflags "$(LDFLAGS) -H windowsgui" -o $@ $(MAIN)
 
+## Windows desktop debug targets (no -H windowsgui — console output visible, includes symbols)
+windows-desktop-debug: windows-amd64-desktop-debug windows-arm64-desktop-debug
+windows-amd64-desktop-debug: $(BUILD_DIR)/rproxy-desktop-windows-amd64-debug.exe
+windows-arm64-desktop-debug: $(BUILD_DIR)/rproxy-desktop-windows-arm64-debug.exe
+
+$(BUILD_DIR)/rproxy-desktop-windows-amd64-debug.exe:
+	@mkdir -p $(BUILD_DIR)
+	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -tags "desktop" -ldflags "$(LDFLAGS)" -o $@ $(MAIN)
+
+$(BUILD_DIR)/rproxy-desktop-windows-arm64-debug.exe:
+	@mkdir -p $(BUILD_DIR)
+	GOOS=windows GOARCH=arm64 CGO_ENABLED=0 go build -tags "desktop" -ldflags "$(LDFLAGS)" -o $@ $(MAIN)
+
 # ── Dev & test ──
 
 ## Run tests
@@ -148,9 +162,20 @@ vet:
 
 ## Build frontend assets and sync to embed location
 build-frontend:
-	cd frontend && npm run build
-	@mkdir -p internal/ui/frontend/dist
-	@cp -r frontend/dist/* internal/ui/frontend/dist/
+	@if [ -f internal/ui/frontend/dist/index.html ]; then \
+		echo "  frontend assets already present, skipping build"; \
+	elif [ -f frontend/dist/index.html ]; then \
+		echo "  frontend dist exists, syncing to embed location"; \
+	elif command -v npm >/dev/null 2>&1; then \
+		cd frontend && npm run build; \
+	else \
+		echo "  SKIP: frontend assets not found (install npm to build frontend)"; \
+		exit 0; \
+	fi
+	@if [ -d frontend/dist ]; then \
+		mkdir -p internal/ui/frontend/dist && \
+		cp -r frontend/dist/* internal/ui/frontend/dist/; \
+	fi
 
 ## Run web UI server
 run-web: build-server
