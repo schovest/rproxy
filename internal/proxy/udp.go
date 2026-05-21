@@ -3,11 +3,11 @@ package proxy
 import (
 	"context"
 	"fmt"
-	"log"
 	"net"
 	"sync"
 	"time"
 
+	"rproxy/internal/logger"
 	"rproxy/internal/plugin"
 )
 
@@ -45,7 +45,7 @@ func (p *UDPProxy) Serve(ctx context.Context, conn *net.UDPConn) error {
 		p.Plugins = plugin.NewChain()
 	}
 
-	log.Printf("[%s] UDP proxy started: %s -> %s", p.Name, p.LocalAddr, p.RemoteAddr)
+	logger.Infof(p.Name, "UDP proxy started: %s -> %s", p.LocalAddr, p.RemoteAddr)
 
 	buf := make([]byte, 65535)
 	for {
@@ -87,13 +87,13 @@ func (p *UDPProxy) handlePacket(ctx context.Context, localConn *net.UDPConn, cli
 		remoteAddr, err := net.ResolveUDPAddr("udp", p.RemoteAddr)
 		if err != nil {
 			p.clientMapMu.Unlock()
-			log.Printf("[%s] resolve remote: %v", p.Name, err)
+			logger.Warnf(p.Name, "resolve remote: %v", err)
 			return
 		}
 		remoteConn, err := net.DialUDP("udp", nil, remoteAddr)
 		if err != nil {
 			p.clientMapMu.Unlock()
-			log.Printf("[%s] dial remote: %v", p.Name, err)
+			logger.Warnf(p.Name, "dial remote: %v", err)
 			return
 		}
 		session = &udpSession{
@@ -106,7 +106,7 @@ func (p *UDPProxy) handlePacket(ctx context.Context, localConn *net.UDPConn, cli
 	p.clientMapMu.Unlock()
 
 	if _, err := session.remoteConn.Write(data); err != nil {
-		log.Printf("[%s] udp write upstream: %v", p.Name, err)
+		logger.Warnf(p.Name, "udp write upstream: %v", err)
 	} else {
 		p.stats.AddBytesIn(int64(len(data)))
 	}

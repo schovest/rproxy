@@ -4,10 +4,10 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"log"
 	"net"
 	"sync"
 
+	"rproxy/internal/logger"
 	"rproxy/internal/plugin"
 )
 
@@ -36,7 +36,7 @@ func (p *TCPProxy) Serve(ctx context.Context, listener net.Listener) error {
 		p.Plugins = plugin.NewChain()
 	}
 
-	log.Printf("[%s] TCP proxy started: %s -> %s", p.Name, p.LocalAddr, p.RemoteAddr)
+	logger.Infof(p.Name, "TCP proxy started: %s -> %s", p.LocalAddr, p.RemoteAddr)
 
 	for {
 		select {
@@ -70,13 +70,13 @@ func (p *TCPProxy) handleConn(ctx context.Context, local net.Conn) {
 
 	upstream, err := net.Dial("tcp", p.RemoteAddr)
 	if err != nil {
-		log.Printf("[%s] upstream dial %s: %v", p.Name, p.RemoteAddr, err)
+		logger.Warnf(p.Name, "upstream dial %s: %v", p.RemoteAddr, err)
 		return
 	}
 	defer upstream.Close()
 
 	if err := p.Plugins.OnConnect(local.RemoteAddr(), upstream.RemoteAddr()); err != nil {
-		log.Printf("[%s] plugin OnConnect: %v", p.Name, err)
+		logger.Warnf(p.Name, "plugin OnConnect: %v", err)
 		return
 	}
 	defer func() {
@@ -102,7 +102,7 @@ func (p *TCPProxy) handleConn(ctx context.Context, local net.Conn) {
 		defer cancel()
 		n, err := copyCount(upstream, local, &p.stats, "in")
 		if err != nil && err != io.EOF {
-			log.Printf("[%s] copy local->upstream: %v (bytes=%d)", p.Name, err, n)
+			logger.Warnf(p.Name, "copy local->upstream: %v (bytes=%d)", err, n)
 		}
 	}()
 
@@ -111,7 +111,7 @@ func (p *TCPProxy) handleConn(ctx context.Context, local net.Conn) {
 		defer cancel()
 		n, err := copyCount(local, upstream, &p.stats, "out")
 		if err != nil && err != io.EOF {
-			log.Printf("[%s] copy upstream->local: %v (bytes=%d)", p.Name, err, n)
+			logger.Warnf(p.Name, "copy upstream->local: %v (bytes=%d)", err, n)
 		}
 	}()
 

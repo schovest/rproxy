@@ -3,7 +3,6 @@ package proxy
 import (
 	"context"
 	"crypto/tls"
-	"log"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -11,6 +10,7 @@ import (
 	"strings"
 	"sync"
 
+	"rproxy/internal/logger"
 	"rproxy/internal/plugin"
 )
 
@@ -91,7 +91,7 @@ func (p *HTTPProxy) Serve(ctx context.Context, listener net.Listener) error {
 	p.wg.Add(1)
 	defer p.wg.Done()
 
-	log.Printf("[%s] HTTP proxy started: %s -> %s", p.Name, p.LocalAddr, p.Upstream)
+	logger.Infof(p.Name, "HTTP proxy started: %s -> %s", p.LocalAddr, p.Upstream)
 	if err := p.server.Serve(listener); err != nil && err != http.ErrServerClosed {
 		return err
 	}

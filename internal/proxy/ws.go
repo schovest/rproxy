@@ -2,7 +2,6 @@ package proxy
 
 import (
 	"context"
-	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -11,6 +10,7 @@ import (
 
 	"nhooyr.io/websocket"
 
+	"rproxy/internal/logger"
 	"rproxy/internal/plugin"
 )
 
@@ -50,7 +50,7 @@ func (p *WSProxy) Serve(ctx context.Context, listener net.Listener) error {
 		// Accept client WS connection
 		clientConn, err := websocket.Accept(w, r, nil)
 		if err != nil {
-			log.Printf("[%s] ws accept: %v", p.Name, err)
+			logger.Warnf(p.Name, "ws accept: %v", err)
 			return
 		}
 		defer clientConn.CloseNow()
@@ -61,7 +61,7 @@ func (p *WSProxy) Serve(ctx context.Context, listener net.Listener) error {
 		// Dial upstream WS connection
 		upstreamConn, _, err := websocket.Dial(ctx, targetURL, nil)
 		if err != nil {
-			log.Printf("[%s] ws dial %s: %v", p.Name, targetURL, err)
+			logger.Warnf(p.Name, "ws dial %s: %v", targetURL, err)
 			return
 		}
 		defer upstreamConn.CloseNow()
@@ -113,7 +113,7 @@ func (p *WSProxy) Serve(ctx context.Context, listener net.Listener) error {
 	p.wg.Add(1)
 	defer p.wg.Done()
 
-	log.Printf("[%s] WS proxy started: %s -> %s", p.Name, p.LocalAddr, p.Upstream)
+	logger.Infof(p.Name, "WS proxy started: %s -> %s", p.LocalAddr, p.Upstream)
 	if err := p.server.Serve(listener); err != nil && err != http.ErrServerClosed {
 		return err
 	}
