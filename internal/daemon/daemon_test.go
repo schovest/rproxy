@@ -19,7 +19,7 @@ pid_file = "` + tmpDir + `/rproxy.pid"
 
 [[rules]]
 name = "test-tcp"
-local_addr = "127.0.0.1:59080"
+local_addr = "127.0.0.1:0"
 remote_addr = "127.0.0.1:80"
 protocol = "tcp"
 `
@@ -38,7 +38,7 @@ protocol = "tcp"
 
 	newRule := config.Rule{
 		Name:       "test-udp",
-		LocalAddr:  "127.0.0.1:59081",
+		LocalAddr:  "127.0.0.1:0",
 		RemoteAddr: "127.0.0.1:53",
 		Protocol:   "udp",
 	}
@@ -71,7 +71,7 @@ func TestSaveConfigNoPath(t *testing.T) {
 	cfg, _ := config.ParseString(`[server]
 [[rules]]
 name = "r1"
-local_addr = "127.0.0.1:59082"
+local_addr = "127.0.0.1:0"
 remote_addr = "127.0.0.1:80"
 protocol = "tcp"
 `)
@@ -87,12 +87,11 @@ func TestUpdateRule(t *testing.T) {
 	cfgPath := filepath.Join(tmpDir, "config.toml")
 
 	initialTOML := `[server]
-control_addr = "127.0.0.1:9527"
 pid_file = "` + tmpDir + `/rproxy.pid"
 
 [[rules]]
 name = "original-rule"
-local_addr = "127.0.0.1:59084"
+local_addr = "127.0.0.1:0"
 remote_addr = "127.0.0.1:80"
 protocol = "tcp"
 `
@@ -121,7 +120,7 @@ protocol = "tcp"
 	// Update to a new rule
 	updatedRule := config.Rule{
 		Name:       "updated-rule",
-		LocalAddr:  "127.0.0.1:59085",
+		LocalAddr:  "127.0.0.1:0",
 		RemoteAddr: "127.0.0.1:443",
 		Protocol:   "tcp",
 	}
@@ -156,20 +155,14 @@ protocol = "tcp"
 }
 
 func TestUpdateRuleNotFound(t *testing.T) {
-	cfg, _ := config.ParseString(`[server]
-[[rules]]
-name = "r1"
-local_addr = "127.0.0.1:59086"
-remote_addr = "127.0.0.1:80"
-protocol = "tcp"
-`)
+	cfg, _ := config.ParseString(`[server]`)
 	d := New(cfg)
 	d.Start()
 	defer d.Shutdown()
 
 	newRule := config.Rule{
 		Name:       "nonexistent",
-		LocalAddr:  "127.0.0.1:59087",
+		LocalAddr:  "127.0.0.1:0",
 		RemoteAddr: "127.0.0.1:443",
 		Protocol:   "tcp",
 	}
@@ -183,7 +176,7 @@ func TestStartWithDisabledRule(t *testing.T) {
 	cfg, _ := config.ParseString(`[server]
 [[rules]]
 name = "disabled-rule"
-local_addr = "127.0.0.1:59083"
+local_addr = "127.0.0.1:0"
 remote_addr = "127.0.0.1:80"
 protocol = "tcp"
 enabled = false

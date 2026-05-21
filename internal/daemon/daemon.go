@@ -12,8 +12,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/BurntSushi/toml"
-
 	"rproxy/internal/config"
 	"rproxy/internal/plugin"
 	"rproxy/internal/proxy"
@@ -429,34 +427,14 @@ func (d *Daemon) saveConfig() {
 		return
 	}
 
-	d.rulesMu.RLock()
-	rules := make([]config.Rule, 0, len(d.rules))
-	for _, info := range d.rules {
-		r := info.Rule
-		// Normalize enabled: omit when true (default in TOML) so the
-		// saved file stays clean for the common case.
-		if r.Enabled != nil && *r.Enabled == true {
-			r.Enabled = nil
-		}
-		rules = append(rules, r)
-	}
-	serverCfg := d.cfg.Server
-	d.rulesMu.RUnlock()
-
-	cfg := &config.Config{
-		Server: serverCfg,
-		Rules:  rules,
-	}
-
-	var buf bytes.Buffer
-	enc := toml.NewEncoder(&buf)
-	if err := enc.Encode(cfg); err != nil {
-		log.Printf("ERROR: failed to encode config: %v", err)
+	content, err := d.ExportConfig()
+	if err != nil {
+		log.Printf("ERROR: failed to export config: %v", err)
 		return
 	}
 
 	tmpPath := d.configPath + ".tmp"
-	if err := os.WriteFile(tmpPath, buf.Bytes(), 0644); err != nil {
+	if err := os.WriteFile(tmpPath, []byte(content), 0644); err != nil {
 		log.Printf("ERROR: failed to write config tmp: %v", err)
 		return
 	}
