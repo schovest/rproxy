@@ -10,7 +10,6 @@
   import { setTheme, getTheme } from '$lib/theme';
 
   let activePage = $state('rules');
-  let errorCount = $state(0);
 
   setTheme(getTheme());
 
@@ -23,7 +22,7 @@
 </script>
 
 <div class="app-layout">
-  <Sidebar {activePage} {errorCount} onchange={(p) => activePage = p}>
+  <Sidebar {activePage} onchange={(p) => activePage = p}>
     {#snippet footer()}
       <ThemeToggle />
     {/snippet}

@@ -36,14 +36,11 @@
       return true;
     })
   );
-
-  // Count error-level logs for badge
-  let errorCount = $derived(($logsStore || []).filter((e: any) => e.level === 3).length);
 </script>
 
 <div class="logs-page">
   <div class="page-header">
-    <h2>日志告警</h2>
+    <h2>日志查看</h2>
     <div class="header-actions">
       <select class="filter-select" bind:value={levelFilter}>
         <option value="">全部级别</option>

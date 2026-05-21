@@ -4,13 +4,12 @@
   const navItems: NavItem[] = [
     { id: 'rules', icon: '⚡', label: '规则管理' },
     { id: 'monitor', icon: '📊', label: '连接监控' },
-    { id: 'logs', icon: '📝', label: '日志告警' },
+    { id: 'logs', icon: '📋', label: '日志查看' },
     { id: 'settings', icon: '⚙️', label: '系统设置' },
   ];
 
-  let { activePage = 'rules', errorCount = 0, onchange, footer } = $props<{
+  let { activePage = 'rules', onchange, footer } = $props<{
     activePage?: string;
-    errorCount?: number;
     onchange?: (page: string) => void;
     footer?: () => import('svelte').Snippet;
   }>();
@@ -35,9 +34,6 @@
         >
           <span class="sidebar-icon">{item.icon}</span>
           <span class="sidebar-label">{item.label}</span>
-          {#if item.id === 'logs' && errorCount > 0}
-            <span class="badge">{errorCount}</span>
-          {/if}
         </button>
       </li>
     {/each}
@@ -71,9 +67,5 @@
   .sidebar-item.active { background: var(--active-bg); color: var(--accent); font-weight: 600; }
   .sidebar-icon { font-size: 1.1rem; }
   .sidebar-label { flex: 1; }
-  .badge {
-    background: #ef4444; color: white; font-size: 0.7rem;
-    padding: 1px 6px; border-radius: 10px; min-width: 18px; text-align: center;
-  }
   .sidebar-footer { padding: 12px 16px; border-top: 1px solid var(--border); }
 </style>
