@@ -16,7 +16,7 @@ LDFLAGS  := -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT)
 PREFIX   ?= /usr/local
 
 .PHONY: all build build-server build-desktop install uninstall \
-        allarch linux linux-desktop windows darwin \
+        allarch linux linux-desktop windows windows-desktop darwin \
         test test-race vet clean help run-web build-frontend
 
 # Default: build both server + desktop
@@ -56,8 +56,8 @@ uninstall:
 	rm -f $(DESTDIR)$(PREFIX)/bin/rproxy-desktop
 	rm -f $(DESTDIR)$(PREFIX)/share/applications/rproxy.desktop
 
-## Cross-compile all binaries for all platforms (server + linux desktop)
-allarch: linux linux-desktop windows darwin
+## Cross-compile all binaries for all platforms (server + desktop)
+allarch: linux linux-desktop windows windows-desktop darwin
 
 # ── Server targets (pure Go, cross-compile anywhere) ──
 
@@ -117,6 +117,27 @@ $(BUILD_DIR)/rproxy-desktop-linux-arm64:
 	else \
 		mkdir -p $(BUILD_DIR) && \
 		GOOS=linux GOARCH=arm64 CGO_ENABLED=1 CC=aarch64-linux-gnu-gcc go build -tags "desktop" -ldflags "$(LDFLAGS)" -o $@ $(MAIN); \
+	fi
+
+## Windows desktop targets (requires MinGW-w64 for cross-compilation from Linux)
+windows-desktop: windows-amd64-desktop windows-arm64-desktop
+windows-amd64-desktop: $(BUILD_DIR)/rproxy-desktop-windows-amd64.exe
+windows-arm64-desktop: $(BUILD_DIR)/rproxy-desktop-windows-arm64.exe
+
+$(BUILD_DIR)/rproxy-desktop-windows-amd64.exe:
+	@if ! command -v x86_64-w64-mingw32-gcc > /dev/null 2>&1; then \
+		echo "SKIP rproxy-desktop-windows-amd64: install mingw-w64 for Windows desktop cross-compilation"; \
+	else \
+		mkdir -p $(BUILD_DIR) && \
+		GOOS=windows GOARCH=amd64 CGO_ENABLED=1 CC=x86_64-w64-mingw32-gcc go build -tags "desktop" -ldflags "$(LDFLAGS) -H windowsgui" -o $@ $(MAIN); \
+	fi
+
+$(BUILD_DIR)/rproxy-desktop-windows-arm64.exe:
+	@if ! command -v aarch64-w64-mingw32-gcc > /dev/null 2>&1; then \
+		echo "SKIP rproxy-desktop-windows-arm64: install mingw-w64-arm64 for Windows arm64 desktop cross-compilation"; \
+	else \
+		mkdir -p $(BUILD_DIR) && \
+		GOOS=windows GOARCH=arm64 CGO_ENABLED=1 CC=aarch64-w64-mingw32-gcc go build -tags "desktop" -ldflags "$(LDFLAGS) -H windowsgui" -o $@ $(MAIN); \
 	fi
 
 # ── Dev & test ──
