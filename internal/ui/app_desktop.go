@@ -59,7 +59,8 @@ func initFileLog(version string) (*os.File, error) {
 	w := io.MultiWriter(f, os.Stdout)
 	log.SetOutput(w)
 	log.SetFlags(log.LstdFlags | log.Lshortfile)
-	log.Printf("rproxy-desktop %s starting (log: %s)", version, path)
+	logger.Default.SetOutput(w)
+	logger.SysInfof("rproxy-desktop %s starting (log: %s)", version, path)
 	return f, nil
 }
 
@@ -73,7 +74,7 @@ func InitFileLog(version string) (*os.File, error) {
 func (a *App) Run(webOnly bool, listenAddr string) error {
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("PANIC: %v\n%s", r, debug.Stack())
+			logger.SysErrorf("PANIC: %v\n%s", r, debug.Stack())
 			os.Exit(1)
 		}
 	}()
@@ -88,7 +89,6 @@ func (a *App) Run(webOnly bool, listenAddr string) error {
 	internalAddr := "127.0.0.1:9529"
 	internalReady := make(chan struct{})
 	go a.startAPIServer(internalAddr, internalReady)
-	go a.forwardLogs()
 
 	if webOnly {
 		// Server-only mode via desktop binary: no window, just HTTP
@@ -98,7 +98,7 @@ func (a *App) Run(webOnly bool, listenAddr string) error {
 		}
 		<-internalReady
 		go a.startAPIServer(externalAddr, nil)
-		log.Printf("rproxy UI server started on %s", externalAddr)
+		logger.SysInfof("rproxy UI server started on %s", externalAddr)
 
 		sigCh := make(chan os.Signal, 1)
 		signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
@@ -149,20 +149,4 @@ func (a *App) Run(webOnly bool, listenAddr string) error {
 func (a *App) EmitEvent(name string, data interface{}) {
 	// In desktop mode, events are pushed via WebSocket
 	// (the HTTP server's handleWebSocket subscribes to logger directly)
-}
-
-func (a *App) forwardLogs() {
-	ch := logger.Subscribe()
-	defer logger.Unsubscribe(ch)
-	for {
-		select {
-		case <-a.ctx.Done():
-			return
-		case _, ok := <-ch:
-			if !ok {
-				return
-			}
-			// Logs forwarded to WebSocket clients via WebServer
-		}
-	}
 }
