@@ -69,18 +69,79 @@ export function setMode(desktop: boolean) {
   isDesktop = desktop;
 }
 
-export function onEvent(name: string, handler: (data: any) => void): () => void {
-  if (isDesktop) {
-    try {
-      // Wails runtime events — will be available after wails3 generate bindings
-      // For now, return a no-op cleanup function
-      return () => {};
-    } catch {
-      return () => {};
-    }
+// --- WebSocket singleton for server-pushed events ---
+
+type EventHandler = (data: any) => void;
+const eventHandlers: Map<string, Set<EventHandler>> = new Map();
+let ws: WebSocket | null = null;
+let reconnectDelay = 1000;
+const MAX_RECONNECT_DELAY = 30_000;
+let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
+function ensureWebSocket(): void {
+  if (typeof window === 'undefined') return;
+  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+    return;
   }
-  // WebSocket listener will be set up separately in web mode
-  return () => {};
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const url = `${proto}//${window.location.host}/ws`;
+  try {
+    ws = new WebSocket(url);
+  } catch (e) {
+    console.error('WebSocket constructor failed:', e);
+    scheduleReconnect();
+    return;
+  }
+  ws.onopen = () => {
+    reconnectDelay = 1000;
+  };
+  ws.onmessage = (ev) => {
+    let payload: { event?: string; data?: any };
+    try {
+      payload = JSON.parse(ev.data);
+    } catch {
+      return;
+    }
+    if (!payload.event) return;
+    const handlers = eventHandlers.get(payload.event);
+    if (!handlers) return;
+    for (const h of handlers) {
+      try { h(payload.data); } catch (e) { console.error('event handler error:', e); }
+    }
+  };
+  ws.onclose = () => {
+    ws = null;
+    scheduleReconnect();
+  };
+  ws.onerror = () => {
+    // onclose will follow; let it handle reconnect
+  };
+}
+
+function scheduleReconnect(): void {
+  if (reconnectTimer) return;
+  if (eventHandlers.size === 0) return;
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    reconnectDelay = Math.min(reconnectDelay * 2, MAX_RECONNECT_DELAY);
+    ensureWebSocket();
+  }, reconnectDelay);
+}
+
+export function onEvent(name: string, handler: EventHandler): () => void {
+  let set = eventHandlers.get(name);
+  if (!set) {
+    set = new Set();
+    eventHandlers.set(name, set);
+  }
+  set.add(handler);
+  ensureWebSocket();
+  return () => {
+    const s = eventHandlers.get(name);
+    if (!s) return;
+    s.delete(handler);
+    if (s.size === 0) eventHandlers.delete(name);
+  };
 }
 
 async function callBinding(service: string, method: string, ...args: any[]): Promise<any> {
