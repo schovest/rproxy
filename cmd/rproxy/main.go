@@ -57,8 +57,6 @@ var runCmd = &cobra.Command{
 			defer os.Remove(cfg.Server.PidFile)
 		}
 
-		fmt.Printf("rproxy daemon started, control: %s\n", cfg.Server.ControlAddr)
-
 		d.WaitForSignal()
 		ipc.Close()
 		return nil
