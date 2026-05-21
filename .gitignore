@@ -18,6 +18,9 @@ Thumbs.db
 # Config (user may put secrets here)
 config.toml
 
+# Worktrees
+.worktrees/
+
 # Superpowers
 .superpowers/
 
