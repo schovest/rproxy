@@ -1,6 +1,5 @@
 [server]
 control_addr = "0.0.0.0:9527"
-pid_file = "/tmp/rproxy.pid"
 
 # L4 TCP transparent forwarding (domain auto-resolved)
 [[rules]]
