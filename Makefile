@@ -16,7 +16,7 @@ LDFLAGS  := -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT)
 PREFIX   ?= /usr/local
 
 .PHONY: all build build-server build-desktop install uninstall \
-        allarch linux windows darwin \
+        allarch linux linux-desktop windows darwin \
         test test-race vet clean help run-web build-frontend
 
 # Default: build both server + desktop
@@ -56,23 +56,25 @@ uninstall:
 	rm -f $(DESTDIR)$(PREFIX)/bin/rproxy-desktop
 	rm -f $(DESTDIR)$(PREFIX)/share/applications/rproxy.desktop
 
-## Cross-compile server binary for all platforms
-allarch: linux windows darwin
+## Cross-compile all binaries for all platforms (server + linux desktop)
+allarch: linux linux-desktop windows darwin
 
-## Linux targets
-linux: linux-amd64 linux-arm64
-linux-amd64: $(BUILD_DIR)/$(BINARY)-linux-amd64
-linux-arm64: $(BUILD_DIR)/$(BINARY)-linux-arm64
+# ── Server targets (pure Go, cross-compile anywhere) ──
 
-## Windows targets
-windows: windows-amd64 windows-arm64
-windows-amd64: $(BUILD_DIR)/$(BINARY)-windows-amd64.exe
-windows-arm64: $(BUILD_DIR)/$(BINARY)-windows-arm64.exe
+## Linux server targets
+linux: linux-amd64-server linux-arm64-server
+linux-amd64-server: $(BUILD_DIR)/$(BINARY)-linux-amd64
+linux-arm64-server: $(BUILD_DIR)/$(BINARY)-linux-arm64
 
-## macOS targets
-darwin: darwin-amd64 darwin-arm64
-darwin-amd64: $(BUILD_DIR)/$(BINARY)-darwin-amd64
-darwin-arm64: $(BUILD_DIR)/$(BINARY)-darwin-arm64
+## Windows server targets
+windows: windows-amd64-server windows-arm64-server
+windows-amd64-server: $(BUILD_DIR)/$(BINARY)-windows-amd64.exe
+windows-arm64-server: $(BUILD_DIR)/$(BINARY)-windows-arm64.exe
+
+## macOS server targets
+darwin: darwin-amd64-server darwin-arm64-server
+darwin-amd64-server: $(BUILD_DIR)/$(BINARY)-darwin-amd64
+darwin-arm64-server: $(BUILD_DIR)/$(BINARY)-darwin-arm64
 
 $(BUILD_DIR)/$(BINARY)-linux-amd64:
 	@mkdir -p $(BUILD_DIR)
@@ -97,6 +99,27 @@ $(BUILD_DIR)/$(BINARY)-darwin-amd64:
 $(BUILD_DIR)/$(BINARY)-darwin-arm64:
 	@mkdir -p $(BUILD_DIR)
 	GOOS=darwin  GOARCH=arm64 go build -tags "server" -ldflags "$(LDFLAGS)" -o $@ $(MAIN)
+
+# ── Desktop targets (require CGO + platform webkit, build on same OS only) ──
+
+## Linux desktop targets (requires webkitgtk dev headers)
+linux-desktop: linux-amd64-desktop linux-arm64-desktop
+linux-amd64-desktop: $(BUILD_DIR)/rproxy-desktop-linux-amd64
+linux-arm64-desktop: $(BUILD_DIR)/rproxy-desktop-linux-arm64
+
+$(BUILD_DIR)/rproxy-desktop-linux-amd64:
+	@mkdir -p $(BUILD_DIR)
+	GOOS=linux GOARCH=amd64 go build -tags "desktop" -ldflags "$(LDFLAGS)" -o $@ $(MAIN)
+
+$(BUILD_DIR)/rproxy-desktop-linux-arm64:
+	@if ! command -v aarch64-linux-gnu-gcc > /dev/null 2>&1; then \
+		echo "SKIP rproxy-desktop-linux-arm64: install gcc-aarch64-linux-gnu for arm64 desktop cross-compilation"; \
+	else \
+		mkdir -p $(BUILD_DIR) && \
+		GOOS=linux GOARCH=arm64 CGO_ENABLED=1 CC=aarch64-linux-gnu-gcc go build -tags "desktop" -ldflags "$(LDFLAGS)" -o $@ $(MAIN); \
+	fi
+
+# ── Dev & test ──
 
 ## Run tests
 test:
