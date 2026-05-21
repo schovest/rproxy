@@ -18,7 +18,7 @@ GO_TAGS  := server
 # Install prefix
 PREFIX   ?= /usr/local
 
-.PHONY: all build install clean test vet linux windows darwin \
+.PHONY: all build build-desktop install clean test vet linux windows darwin \
         build-ui build-ui-server dev-ui dev-ui-server \
         build-frontend build-all run-web help release
 
@@ -29,6 +29,11 @@ all: build-all
 build-all: build-frontend
 	@mkdir -p $(BUILD_DIR)
 	GOOS=$(HOST_OS) GOARCH=$(HOST_ARCH) go build -tags "$(GO_TAGS)" -ldflags "$(LDFLAGS)" -o $(BUILD_DIR)/$(BINARY) $(MAIN)
+
+## Build desktop binary with Wails native window (requires webkitgtk)
+build-desktop: build-frontend
+	@mkdir -p $(BUILD_DIR)
+	GOOS=$(HOST_OS) GOARCH=$(HOST_ARCH) go build -tags "desktop" -ldflags "$(LDFLAGS)" -o $(BUILD_DIR)/rproxy-desktop $(MAIN)
 
 ## Build CLI-only binary for host OS/Arch (no frontend build)
 build: $(BUILD_DIR)/$(BINARY)-$(HOST_OS)-$(HOST_ARCH)$(if $(filter windows,$(HOST_OS)),.exe,)
