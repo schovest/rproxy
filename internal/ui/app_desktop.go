@@ -4,8 +4,13 @@ package ui
 
 import (
 	"fmt"
+	"io"
+	"log"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"runtime"
+	"runtime/debug"
 	"syscall"
 
 	"rproxy/internal/daemon"
@@ -14,7 +19,65 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
+func userLogDir() (string, error) {
+	if runtime.GOOS == "windows" {
+		appData := os.Getenv("APPDATA")
+		if appData == "" {
+			home := os.Getenv("USERPROFILE")
+			if home == "" {
+				return "", fmt.Errorf("cannot find user directory: APPDATA and USERPROFILE both unset")
+			}
+			appData = filepath.Join(home, "AppData", "Roaming")
+		}
+		return filepath.Join(appData, "rproxy"), nil
+	}
+	dir := os.Getenv("XDG_CACHE_HOME")
+	if dir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", fmt.Errorf("cannot find home directory: %w", err)
+		}
+		dir = filepath.Join(home, ".cache")
+	}
+	return filepath.Join(dir, "rproxy"), nil
+}
+
+func initFileLog(version string) (*os.File, error) {
+	dir, err := userLogDir()
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return nil, fmt.Errorf("create log directory %s: %w", dir, err)
+	}
+	path := filepath.Join(dir, "rproxy.log")
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+	if err != nil {
+		return nil, fmt.Errorf("open log file %s: %w", path, err)
+	}
+	// File first: in GUI mode os.Stdout may fail, but file must always be written
+	w := io.MultiWriter(f, os.Stdout)
+	log.SetOutput(w)
+	log.SetFlags(log.LstdFlags | log.Lshortfile)
+	log.Printf("rproxy-desktop %s starting (log: %s)", version, path)
+	return f, nil
+}
+
+// InitFileLog sets up file-based logging. Caller is responsible for closing the
+// returned file (typically via defer). Must be called before any log output is
+// needed.
+func InitFileLog(version string) (*os.File, error) {
+	return initFileLog(version)
+}
+
 func (a *App) Run(webOnly bool, listenAddr string) error {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("PANIC: %v\n%s", r, debug.Stack())
+			os.Exit(1)
+		}
+	}()
+
 	// Start daemon
 	a.daemon = daemon.New(a.cfg)
 	if err := a.daemon.Start(); err != nil {
@@ -23,9 +86,9 @@ func (a *App) Run(webOnly bool, listenAddr string) error {
 
 	// Always start internal HTTP API server (serves frontend + API + WebSocket)
 	internalAddr := "127.0.0.1:9529"
-	go a.startAPIServer(internalAddr)
+	internalReady := make(chan struct{})
+	go a.startAPIServer(internalAddr, internalReady)
 	go a.forwardLogs()
-	fmt.Printf("rproxy internal API on %s\n", internalAddr)
 
 	if webOnly {
 		// Server-only mode via desktop binary: no window, just HTTP
@@ -33,8 +96,9 @@ func (a *App) Run(webOnly bool, listenAddr string) error {
 		if externalAddr == "" {
 			externalAddr = "0.0.0.0:9528"
 		}
-		go a.startAPIServer(externalAddr)
-		fmt.Printf("rproxy UI server started on %s\n", externalAddr)
+		<-internalReady
+		go a.startAPIServer(externalAddr, nil)
+		log.Printf("rproxy UI server started on %s", externalAddr)
 
 		sigCh := make(chan os.Signal, 1)
 		signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
@@ -43,6 +107,9 @@ func (a *App) Run(webOnly bool, listenAddr string) error {
 		a.cancel()
 		return nil
 	}
+
+	// Wait for internal HTTP server to be ready before opening the window
+	<-internalReady
 
 	// Desktop mode: open native window pointing to internal HTTP server
 	opts := application.Options{
@@ -66,7 +133,7 @@ func (a *App) Run(webOnly bool, listenAddr string) error {
 
 	// Optionally also start external HTTP server for remote browser access
 	if listenAddr != "" {
-		go a.startAPIServer(listenAddr)
+		go a.startAPIServer(listenAddr, nil)
 	}
 
 	go func() {

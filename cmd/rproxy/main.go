@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,14 +17,6 @@ var (
 	controlAddr string
 	version     = "dev"
 )
-
-func main() {
-	log.SetFlags(log.LstdFlags | log.Lshortfile)
-	if err := rootCmd.Execute(); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
-}
 
 var rootCmd = &cobra.Command{
 	Use:               "rproxy",

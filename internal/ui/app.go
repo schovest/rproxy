@@ -60,7 +60,8 @@ func parsePort(addr string) int {
 }
 
 // startAPIServer starts an HTTP server serving both the API and static assets.
-func (a *App) startAPIServer(addr string) {
+// If ready is non-nil, it is closed once the listener is up.
+func (a *App) startAPIServer(addr string, ready chan<- struct{}) {
 	ruleSvc := NewRuleService(a.daemon, a)
 	statsSvc := NewStatsService(a.daemon, a)
 	logSvc := NewLogService(a)
@@ -75,8 +76,21 @@ func (a *App) startAPIServer(addr string) {
 	mux.Handle("/ws", apiHandler)
 	mux.Handle("/", http.FileServer(http.FS(frontendFS)))
 
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		log.Printf("HTTP server %s: %v", addr, err)
+		if ready != nil {
+			close(ready)
+		}
+		return
+	}
+
 	log.Printf("HTTP server listening on %s", addr)
-	if err := http.ListenAndServe(addr, mux); err != nil {
-		log.Printf("HTTP server: %v", err)
+	if ready != nil {
+		close(ready)
+	}
+
+	if err := http.Serve(ln, mux); err != nil {
+		log.Printf("HTTP server %s: %v", addr, err)
 	}
 }
