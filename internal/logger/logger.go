@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sync"
 	"time"
 )
 
@@ -39,13 +40,26 @@ type LogEntry struct {
 }
 
 type Logger struct {
-	ring   *RingBuffer
-	stdout io.Writer
+	ring *RingBuffer
+	mu   sync.RWMutex
+	out  io.Writer
 }
 
 var Default = &Logger{
-	ring:   NewRingBuffer(1000),
-	stdout: os.Stdout,
+	ring: NewRingBuffer(1000),
+	out:  os.Stdout,
+}
+
+func (l *Logger) SetOutput(w io.Writer) {
+	l.mu.Lock()
+	l.out = w
+	l.mu.Unlock()
+}
+
+func (l *Logger) Output() io.Writer {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	return l.out
 }
 
 func (l *Logger) log(level Level, rule, format string, args ...interface{}) {
@@ -56,14 +70,24 @@ func (l *Logger) log(level Level, rule, format string, args ...interface{}) {
 		Message:   fmt.Sprintf(format, args...),
 	}
 	l.ring.Push(entry)
-	fmt.Fprintf(l.stdout, "[%s] %s %s: %s\n",
-		entry.Timestamp.Format("15:04:05"), level, rule, entry.Message)
+	l.mu.Lock()
+	w := l.out
+	if w != nil {
+		fmt.Fprintf(w, "[%s] %s %s: %s\n",
+			entry.Timestamp.Format("15:04:05"), level, rule, entry.Message)
+	}
+	l.mu.Unlock()
 }
 
 func Infof(rule, format string, args ...interface{})  { Default.log(Info, rule, format, args...) }
 func Warnf(rule, format string, args ...interface{})  { Default.log(Warn, rule, format, args...) }
 func Errorf(rule, format string, args ...interface{}) { Default.log(Error, rule, format, args...) }
 func Debugf(rule, format string, args ...interface{}) { Default.log(Debug, rule, format, args...) }
+
+func SysInfof(format string, args ...interface{})  { Default.log(Info, "system", format, args...) }
+func SysWarnf(format string, args ...interface{})  { Default.log(Warn, "system", format, args...) }
+func SysErrorf(format string, args ...interface{}) { Default.log(Error, "system", format, args...) }
+func SysDebugf(format string, args ...interface{}) { Default.log(Debug, "system", format, args...) }
 
 func Entries() []LogEntry          { return Default.ring.All() }
 func Subscribe() chan LogEntry     { return Default.ring.Subscribe() }
