@@ -2,12 +2,13 @@ package config
 
 import (
 	"fmt"
-	"log"
 	"net/url"
 	"os"
 	"strings"
 
 	"github.com/BurntSushi/toml"
+
+	"rproxy/internal/logger"
 )
 
 type ServerConfig struct {
@@ -99,7 +100,7 @@ func ParseString(content string) (*Config, error) {
 
 func (r *Rule) DetectMode() {
 	if r.Mode != "" {
-		log.Println("WARNING: mode is deprecated and will be ignored")
+		logger.SysWarnf("mode is deprecated and will be ignored")
 	}
 }
 

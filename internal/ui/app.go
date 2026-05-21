@@ -11,6 +11,7 @@ import (
 
 	"rproxy/internal/config"
 	"rproxy/internal/daemon"
+	"rproxy/internal/logger"
 )
 
 //go:embed all:frontend/dist
@@ -83,19 +84,19 @@ func (a *App) startAPIServer(addr string, ready chan<- struct{}) {
 
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
-		log.Printf("HTTP server %s: %v", addr, err)
+		logger.SysErrorf("HTTP server %s: %v", addr, err)
 		if ready != nil {
 			close(ready)
 		}
 		return
 	}
 
-	log.Printf("HTTP server listening on %s", addr)
+	logger.SysInfof("HTTP server listening on %s", addr)
 	if ready != nil {
 		close(ready)
 	}
 
 	if err := http.Serve(ln, mux); err != nil {
-		log.Printf("HTTP server %s: %v", addr, err)
+		logger.SysErrorf("HTTP server %s: %v", addr, err)
 	}
 }

@@ -2,7 +2,6 @@ package ui
 
 import (
 	"encoding/json"
-	"log"
 	"net/http"
 	"reflect"
 	"strings"
@@ -240,7 +239,7 @@ func strArg(args []interface{}, i int) string {
 func (ws *WebServer) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	conn, err := websocket.Accept(w, r, nil)
 	if err != nil {
-		log.Printf("ws accept: %v", err)
+		logger.SysWarnf("ws accept: %v", err)
 		return
 	}
 	defer conn.CloseNow()
