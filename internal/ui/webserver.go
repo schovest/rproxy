@@ -29,6 +29,7 @@ import (
 //	  RemoveRule  POST /api/RuleService/RemoveRule    body: [name]
 //	  PauseRule   POST /api/RuleService/PauseRule     body: [name]
 //	  ResumeRule  POST /api/RuleService/ResumeRule    body: [name]
+//	  UpdateRule  POST /api/RuleService/UpdateRule    body: [originalName, name, localAddr, remoteAddr, upstream, protocol]
 //
 //	StatsService:
 //	  GetStats    POST /api/StatsService/GetStats      body: []               → result: StatsSnapshot
@@ -66,6 +67,7 @@ func (ws *WebServer) Handler() http.Handler {
 	mux.HandleFunc("/api/RuleService/RemoveRule", ws.wrapToPOST(ws.handleCallBinding))
 	mux.HandleFunc("/api/RuleService/PauseRule", ws.wrapToPOST(ws.handleCallBinding))
 	mux.HandleFunc("/api/RuleService/ResumeRule", ws.wrapToPOST(ws.handleCallBinding))
+	mux.HandleFunc("/api/RuleService/UpdateRule", ws.wrapToPOST(ws.handleCallBinding))
 
 	// StatsService
 	mux.HandleFunc("/api/StatsService/GetStats", ws.wrapToPOST(ws.handleCallBinding))
@@ -174,6 +176,11 @@ func (ws *WebServer) dispatchRuleService(method string, args []interface{}) (int
 			return nil, nil
 		}
 		return nil, ws.ruleSvc.ResumeRule(strArg(args, 0))
+	case "UpdateRule":
+		if len(args) < 6 {
+			return nil, nil
+		}
+		return nil, ws.ruleSvc.UpdateRule(strArg(args, 0), strArg(args, 1), strArg(args, 2), strArg(args, 3), strArg(args, 4), strArg(args, 5))
 	}
 	return nil, nil
 }
