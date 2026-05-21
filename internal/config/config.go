@@ -23,11 +23,22 @@ type Rule struct {
 	Protocol   string   `toml:"protocol"`
 	Mode       string   `toml:"mode"`
 	Plugins    []string `toml:"plugins"`
+	Enabled    *bool    `toml:"enabled,omitempty"`
+}
+
+// IsEnabled returns true if the rule is enabled. nil (absent in TOML) is
+// treated as enabled for backward compatibility.
+func (r *Rule) IsEnabled() bool {
+	return r.Enabled == nil || *r.Enabled
 }
 
 type Config struct {
 	Server ServerConfig `toml:"server"`
 	Rules  []Rule       `toml:"rules"`
+}
+
+func boolPtr(v bool) *bool {
+	return &v
 }
 
 func Parse(path string) (*Config, error) {
@@ -44,6 +55,11 @@ func Parse(path string) (*Config, error) {
 	}
 	if cfg.Server.PidFile == "" {
 		cfg.Server.PidFile = os.TempDir() + "/rproxy.pid"
+	}
+	for i := range cfg.Rules {
+		if cfg.Rules[i].Enabled == nil {
+			cfg.Rules[i].Enabled = boolPtr(true)
+		}
 	}
 	for i := range cfg.Rules {
 		cfg.Rules[i].DetectMode()
@@ -66,6 +82,11 @@ func ParseString(content string) (*Config, error) {
 	}
 	if cfg.Server.PidFile == "" {
 		cfg.Server.PidFile = os.TempDir() + "/rproxy.pid"
+	}
+	for i := range cfg.Rules {
+		if cfg.Rules[i].Enabled == nil {
+			cfg.Rules[i].Enabled = boolPtr(true)
+		}
 	}
 	for i := range cfg.Rules {
 		cfg.Rules[i].DetectMode()
