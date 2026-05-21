@@ -16,8 +16,13 @@ LDFLAGS  := -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT)
 PREFIX   ?= /usr/local
 
 .PHONY: all build build-server build-desktop install uninstall \
-        allarch linux linux-desktop windows windows-desktop darwin \
-        windows-desktop-debug \
+        allarch \
+        linux linux-amd64-server linux-arm64-server \
+        linux-desktop linux-amd64-desktop linux-arm64-desktop \
+        windows windows-amd64-server windows-arm64-server \
+        windows-desktop windows-amd64-desktop windows-arm64-desktop \
+        windows-desktop-debug windows-amd64-desktop-debug windows-arm64-desktop-debug \
+        darwin darwin-amd64-server darwin-arm64-server \
         test test-race vet clean help run-web build-frontend
 
 # Default: build both server + desktop
@@ -77,27 +82,27 @@ darwin: darwin-amd64-server darwin-arm64-server
 darwin-amd64-server: $(BUILD_DIR)/$(BINARY)-darwin-amd64
 darwin-arm64-server: $(BUILD_DIR)/$(BINARY)-darwin-arm64
 
-$(BUILD_DIR)/$(BINARY)-linux-amd64:
+$(BUILD_DIR)/$(BINARY)-linux-amd64: build-frontend
 	@mkdir -p $(BUILD_DIR)
 	GOOS=linux   GOARCH=amd64 go build -tags "server" -ldflags "$(LDFLAGS)" -o $@ $(MAIN)
 
-$(BUILD_DIR)/$(BINARY)-linux-arm64:
+$(BUILD_DIR)/$(BINARY)-linux-arm64: build-frontend
 	@mkdir -p $(BUILD_DIR)
 	GOOS=linux   GOARCH=arm64 go build -tags "server" -ldflags "$(LDFLAGS)" -o $@ $(MAIN)
 
-$(BUILD_DIR)/$(BINARY)-windows-amd64.exe:
+$(BUILD_DIR)/$(BINARY)-windows-amd64.exe: build-frontend
 	@mkdir -p $(BUILD_DIR)
 	GOOS=windows GOARCH=amd64 go build -tags "server" -ldflags "$(LDFLAGS)" -o $@ $(MAIN)
 
-$(BUILD_DIR)/$(BINARY)-windows-arm64.exe:
+$(BUILD_DIR)/$(BINARY)-windows-arm64.exe: build-frontend
 	@mkdir -p $(BUILD_DIR)
 	GOOS=windows GOARCH=arm64 go build -tags "server" -ldflags "$(LDFLAGS)" -o $@ $(MAIN)
 
-$(BUILD_DIR)/$(BINARY)-darwin-amd64:
+$(BUILD_DIR)/$(BINARY)-darwin-amd64: build-frontend
 	@mkdir -p $(BUILD_DIR)
 	GOOS=darwin  GOARCH=amd64 go build -tags "server" -ldflags "$(LDFLAGS)" -o $@ $(MAIN)
 
-$(BUILD_DIR)/$(BINARY)-darwin-arm64:
+$(BUILD_DIR)/$(BINARY)-darwin-arm64: build-frontend
 	@mkdir -p $(BUILD_DIR)
 	GOOS=darwin  GOARCH=arm64 go build -tags "server" -ldflags "$(LDFLAGS)" -o $@ $(MAIN)
 
@@ -108,11 +113,11 @@ linux-desktop: linux-amd64-desktop linux-arm64-desktop
 linux-amd64-desktop: $(BUILD_DIR)/rproxy-desktop-linux-amd64
 linux-arm64-desktop: $(BUILD_DIR)/rproxy-desktop-linux-arm64
 
-$(BUILD_DIR)/rproxy-desktop-linux-amd64:
+$(BUILD_DIR)/rproxy-desktop-linux-amd64: build-frontend
 	@mkdir -p $(BUILD_DIR)
 	GOOS=linux GOARCH=amd64 go build -tags "desktop" -ldflags "$(LDFLAGS)" -o $@ $(MAIN)
 
-$(BUILD_DIR)/rproxy-desktop-linux-arm64:
+$(BUILD_DIR)/rproxy-desktop-linux-arm64: build-frontend
 	@if ! command -v aarch64-linux-gnu-gcc > /dev/null 2>&1; then \
 		echo "SKIP rproxy-desktop-linux-arm64: install gcc-aarch64-linux-gnu for arm64 desktop cross-compilation"; \
 	else \
@@ -125,11 +130,11 @@ windows-desktop: windows-amd64-desktop windows-arm64-desktop
 windows-amd64-desktop: $(BUILD_DIR)/rproxy-desktop-windows-amd64.exe
 windows-arm64-desktop: $(BUILD_DIR)/rproxy-desktop-windows-arm64.exe
 
-$(BUILD_DIR)/rproxy-desktop-windows-amd64.exe:
+$(BUILD_DIR)/rproxy-desktop-windows-amd64.exe: build-frontend
 	@mkdir -p $(BUILD_DIR)
 	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -tags "desktop" -ldflags "$(LDFLAGS) -H windowsgui" -o $@ $(MAIN)
 
-$(BUILD_DIR)/rproxy-desktop-windows-arm64.exe:
+$(BUILD_DIR)/rproxy-desktop-windows-arm64.exe: build-frontend
 	@mkdir -p $(BUILD_DIR)
 	GOOS=windows GOARCH=arm64 CGO_ENABLED=0 go build -tags "desktop" -ldflags "$(LDFLAGS) -H windowsgui" -o $@ $(MAIN)
 
@@ -138,11 +143,11 @@ windows-desktop-debug: windows-amd64-desktop-debug windows-arm64-desktop-debug
 windows-amd64-desktop-debug: $(BUILD_DIR)/rproxy-desktop-windows-amd64-debug.exe
 windows-arm64-desktop-debug: $(BUILD_DIR)/rproxy-desktop-windows-arm64-debug.exe
 
-$(BUILD_DIR)/rproxy-desktop-windows-amd64-debug.exe:
+$(BUILD_DIR)/rproxy-desktop-windows-amd64-debug.exe: build-frontend
 	@mkdir -p $(BUILD_DIR)
 	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -tags "desktop" -ldflags "$(LDFLAGS)" -o $@ $(MAIN)
 
-$(BUILD_DIR)/rproxy-desktop-windows-arm64-debug.exe:
+$(BUILD_DIR)/rproxy-desktop-windows-arm64-debug.exe: build-frontend
 	@mkdir -p $(BUILD_DIR)
 	GOOS=windows GOARCH=arm64 CGO_ENABLED=0 go build -tags "desktop" -ldflags "$(LDFLAGS)" -o $@ $(MAIN)
 
@@ -167,7 +172,7 @@ build-frontend:
 	elif [ -f frontend/dist/index.html ]; then \
 		echo "  frontend dist exists, syncing to embed location"; \
 	elif command -v npm >/dev/null 2>&1; then \
-		cd frontend && npm run build; \
+		cd frontend && [ -d node_modules ] || npm install && npm run build; \
 	else \
 		echo "  SKIP: frontend assets not found (install npm to build frontend)"; \
 		exit 0; \
@@ -181,9 +186,12 @@ build-frontend:
 run-web: build-server
 	$(BUILD_DIR)/$(BINARY) ui --listen 0.0.0.0:9528
 
-## Remove build artifacts
+## Remove all build artifacts, frontend output and caches
 clean:
 	rm -rf $(BUILD_DIR)
+	rm -rf frontend/dist
+	rm -rf frontend/node_modules/.vite
+	rm -rf internal/ui/frontend/dist
 
 ## Show help
 help:
@@ -192,4 +200,6 @@ help:
 	@echo "Usage: make <target>"
 	@echo ""
 	@echo "Targets:"
-	@grep -E '^## ' $(MAKEFILE_LIST) | sort | sed 's/## /  /'
+	@awk '/^## / { desc=substr($$0, 4); next } \
+	     /^[a-zA-Z_-]+:/ && desc { split($$0, a, ":"); printf "  \033[36m%-35s\033[0m %s\n", a[1], desc; desc="" }' \
+	     $(MAKEFILE_LIST) | sort -k2
