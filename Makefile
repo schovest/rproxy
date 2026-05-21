@@ -1,4 +1,4 @@
-# rproxy Makefile — cross-platform build
+# rproxy Makefile
 BINARY   := rproxy
 MAIN     := ./cmd/rproxy
 BUILD_DIR := build
@@ -12,43 +12,52 @@ VERSION  ?= $(shell git describe --tags --dirty --always 2>/dev/null || echo dev
 COMMIT   ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 LDFLAGS  := -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT)
 
-# Web-only mode uses the server build tag (excludes Wails desktop dependencies)
-GO_TAGS  := server
-
 # Install prefix
 PREFIX   ?= /usr/local
 
-.PHONY: all build build-desktop install clean test vet linux windows darwin \
-        build-ui build-ui-server dev-ui dev-ui-server \
-        build-frontend build-all run-web help release
+.PHONY: all build build-server build-desktop install uninstall \
+        allarch linux windows darwin \
+        test test-race vet clean help run-web build-frontend
 
-# Default: build full binary with UI
-all: build-all
+# Default: build both server + desktop
+all: build
 
-## Build full binary with UI for current OS/Arch (default)
-build-all: build-frontend
+## Build server and desktop binaries for current OS/Arch
+build: build-server build-desktop
+
+## Build server binary (web UI, no Wails dependency)
+build-server: build-frontend
 	@mkdir -p $(BUILD_DIR)
-	GOOS=$(HOST_OS) GOARCH=$(HOST_ARCH) go build -tags "$(GO_TAGS)" -ldflags "$(LDFLAGS)" -o $(BUILD_DIR)/$(BINARY) $(MAIN)
+	GOOS=$(HOST_OS) GOARCH=$(HOST_ARCH) go build -tags "server" -ldflags "$(LDFLAGS)" -o $(BUILD_DIR)/$(BINARY) $(MAIN)
 
 ## Build desktop binary with Wails native window (requires webkitgtk)
 build-desktop: build-frontend
 	@mkdir -p $(BUILD_DIR)
 	GOOS=$(HOST_OS) GOARCH=$(HOST_ARCH) go build -tags "desktop" -ldflags "$(LDFLAGS)" -o $(BUILD_DIR)/rproxy-desktop $(MAIN)
 
-## Build CLI-only binary for host OS/Arch (no frontend build)
-build: $(BUILD_DIR)/$(BINARY)-$(HOST_OS)-$(HOST_ARCH)$(if $(filter windows,$(HOST_OS)),.exe,)
-
-## Install binary to PREFIX (default: /usr/local)
-install: build-all
+## Install rproxy and rproxy-desktop to PREFIX, create .desktop file
+install: build
 	install -d $(DESTDIR)$(PREFIX)/bin
 	install -m 755 $(BUILD_DIR)/$(BINARY) $(DESTDIR)$(PREFIX)/bin/$(BINARY)
+	install -m 755 $(BUILD_DIR)/rproxy-desktop $(DESTDIR)$(PREFIX)/bin/rproxy-desktop
+	install -d $(DESTDIR)$(PREFIX)/share/applications
+	echo '[Desktop Entry]'                                                  > $(DESTDIR)$(PREFIX)/share/applications/rproxy.desktop
+	echo 'Type=Application'                                                >> $(DESTDIR)$(PREFIX)/share/applications/rproxy.desktop
+	echo 'Name=rproxy'                                                     >> $(DESTDIR)$(PREFIX)/share/applications/rproxy.desktop
+	echo 'Comment=Reverse proxy with native UI'                            >> $(DESTDIR)$(PREFIX)/share/applications/rproxy.desktop
+	echo 'Exec=$(PREFIX)/bin/rproxy-desktop'                               >> $(DESTDIR)$(PREFIX)/share/applications/rproxy.desktop
+	echo 'Icon=utilities-terminal'                                         >> $(DESTDIR)$(PREFIX)/share/applications/rproxy.desktop
+	echo 'Categories=Network;System;'                                      >> $(DESTDIR)$(PREFIX)/share/applications/rproxy.desktop
+	echo 'Terminal=false'                                                  >> $(DESTDIR)$(PREFIX)/share/applications/rproxy.desktop
 
-## Uninstall binary from PREFIX
+## Uninstall binaries and .desktop file
 uninstall:
 	rm -f $(DESTDIR)$(PREFIX)/bin/$(BINARY)
+	rm -f $(DESTDIR)$(PREFIX)/bin/rproxy-desktop
+	rm -f $(DESTDIR)$(PREFIX)/share/applications/rproxy.desktop
 
-## Cross-compile for all platforms (no frontend)
-release: linux windows darwin
+## Cross-compile server binary for all platforms
+allarch: linux windows darwin
 
 ## Linux targets
 linux: linux-amd64 linux-arm64
@@ -65,30 +74,29 @@ darwin: darwin-amd64 darwin-arm64
 darwin-amd64: $(BUILD_DIR)/$(BINARY)-darwin-amd64
 darwin-arm64: $(BUILD_DIR)/$(BINARY)-darwin-arm64
 
-## Build recipes (with server build tag for web UI support)
 $(BUILD_DIR)/$(BINARY)-linux-amd64:
 	@mkdir -p $(BUILD_DIR)
-	GOOS=linux   GOARCH=amd64 go build -tags "$(GO_TAGS)" -ldflags "$(LDFLAGS)" -o $@ $(MAIN)
+	GOOS=linux   GOARCH=amd64 go build -tags "server" -ldflags "$(LDFLAGS)" -o $@ $(MAIN)
 
 $(BUILD_DIR)/$(BINARY)-linux-arm64:
 	@mkdir -p $(BUILD_DIR)
-	GOOS=linux   GOARCH=arm64 go build -tags "$(GO_TAGS)" -ldflags "$(LDFLAGS)" -o $@ $(MAIN)
+	GOOS=linux   GOARCH=arm64 go build -tags "server" -ldflags "$(LDFLAGS)" -o $@ $(MAIN)
 
 $(BUILD_DIR)/$(BINARY)-windows-amd64.exe:
 	@mkdir -p $(BUILD_DIR)
-	GOOS=windows GOARCH=amd64 go build -tags "$(GO_TAGS)" -ldflags "$(LDFLAGS)" -o $@ $(MAIN)
+	GOOS=windows GOARCH=amd64 go build -tags "server" -ldflags "$(LDFLAGS)" -o $@ $(MAIN)
 
 $(BUILD_DIR)/$(BINARY)-windows-arm64.exe:
 	@mkdir -p $(BUILD_DIR)
-	GOOS=windows GOARCH=arm64 go build -tags "$(GO_TAGS)" -ldflags "$(LDFLAGS)" -o $@ $(MAIN)
+	GOOS=windows GOARCH=arm64 go build -tags "server" -ldflags "$(LDFLAGS)" -o $@ $(MAIN)
 
 $(BUILD_DIR)/$(BINARY)-darwin-amd64:
 	@mkdir -p $(BUILD_DIR)
-	GOOS=darwin  GOARCH=amd64 go build -tags "$(GO_TAGS)" -ldflags "$(LDFLAGS)" -o $@ $(MAIN)
+	GOOS=darwin  GOARCH=amd64 go build -tags "server" -ldflags "$(LDFLAGS)" -o $@ $(MAIN)
 
 $(BUILD_DIR)/$(BINARY)-darwin-arm64:
 	@mkdir -p $(BUILD_DIR)
-	GOOS=darwin  GOARCH=arm64 go build -tags "$(GO_TAGS)" -ldflags "$(LDFLAGS)" -o $@ $(MAIN)
+	GOOS=darwin  GOARCH=arm64 go build -tags "server" -ldflags "$(LDFLAGS)" -o $@ $(MAIN)
 
 ## Run tests
 test:
@@ -102,31 +110,15 @@ test-race:
 vet:
 	go vet ./...
 
-## Build UI (desktop mode) - requires wails3 CLI
-build-ui:
-	wails3 task build
-
-## Build UI (web-only mode) - requires wails3 CLI
-build-ui-server:
-	wails3 task build:server
-
-## Run UI in dev mode - requires wails3 CLI
-dev-ui:
-	wails3 task dev
-
-## Run UI in web-only dev mode - requires wails3 CLI
-dev-ui-server:
-	wails3 task dev:server
-
 ## Build frontend assets and sync to embed location
 build-frontend:
 	cd frontend && npm run build
 	@mkdir -p internal/ui/frontend/dist
 	@cp -r frontend/dist/* internal/ui/frontend/dist/
 
-## Run web-only UI server (builds frontend if needed)
-run-web: build-all
-	$(BUILD_DIR)/$(BINARY) ui --web-only --listen 0.0.0.0:9528
+## Run web UI server
+run-web: build-server
+	$(BUILD_DIR)/$(BINARY) ui --listen 0.0.0.0:9528
 
 ## Remove build artifacts
 clean:
@@ -134,7 +126,7 @@ clean:
 
 ## Show help
 help:
-	@echo "rproxy — cross-platform reverse proxy"
+	@echo "rproxy — reverse proxy with web/desktop UI"
 	@echo ""
 	@echo "Usage: make <target>"
 	@echo ""
