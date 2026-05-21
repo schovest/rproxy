@@ -9,7 +9,6 @@ import (
 
 	"rproxy/internal/config"
 	"rproxy/internal/daemon"
-	"rproxy/internal/ui"
 
 	"github.com/spf13/cobra"
 )
@@ -158,25 +157,8 @@ var statusCmd = &cobra.Command{
 	},
 }
 
-var uiCmd = &cobra.Command{
-	Use:   "ui",
-	Short: "Start rproxy with graphical UI",
-	RunE: func(cmd *cobra.Command, args []string) error {
-		cfg, err := config.Parse(configPath)
-		if err != nil {
-			return fmt.Errorf("parse config: %w", err)
-		}
-
-		webOnly, _ := cmd.Flags().GetBool("web-only")
-		listenAddr, _ := cmd.Flags().GetString("listen")
-
-		app := ui.NewApp(cfg, version)
-		return app.Run(webOnly, listenAddr)
-	},
-}
-
 func init() {
-	rootCmd.AddCommand(runCmd, addCmd, removeCmd, listCmd, statusCmd, uiCmd)
+	rootCmd.AddCommand(runCmd, addCmd, removeCmd, listCmd, statusCmd)
 
 	runCmd.Flags().StringVarP(&configPath, "config", "c", "config.toml", "Config file path")
 	runCmd.Flags().StringVar(&controlAddr, "control", "", "Control address override")
@@ -186,10 +168,6 @@ func init() {
 	addCmd.Flags().String("upstream", "", "Upstream URL (for http/ws, e.g. https://google.com)")
 	addCmd.Flags().String("proto", "tcp", "Protocol: tcp, udp, http, ws")
 	addCmd.MarkFlagRequired("local")
-
-	uiCmd.Flags().StringVarP(&configPath, "config", "c", "config.toml", "Config file path")
-	uiCmd.Flags().Bool("web-only", false, "Run as web server only (no desktop window)")
-	uiCmd.Flags().String("listen", "", "HTTP server address for browser access (e.g. 0.0.0.0:9528)")
 }
 
 func getControlAddr() string {
