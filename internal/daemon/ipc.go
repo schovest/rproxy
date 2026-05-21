@@ -4,11 +4,11 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
-	"log"
 	"net"
 	"time"
 
 	"rproxy/internal/config"
+	"rproxy/internal/logger"
 	"rproxy/internal/proxy"
 )
 
@@ -210,7 +210,7 @@ func (s *IPCServer) Listen(addr string) error {
 		return fmt.Errorf("ipc listen %s: %w", addr, err)
 	}
 	s.ln = ln
-	log.Printf("IPC server listening on %s", addr)
+	logger.SysInfof("IPC server listening on %s", addr)
 
 	go func() {
 		for {
@@ -220,7 +220,7 @@ func (s *IPCServer) Listen(addr string) error {
 				case <-s.daemon.ctx.Done():
 					return
 				default:
-					log.Printf("ipc accept: %v", err)
+					logger.SysWarnf("ipc accept: %v", err)
 					continue
 				}
 			}

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"log"
 	"net"
 	"os"
 	"os/signal"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"rproxy/internal/config"
+	"rproxy/internal/logger"
 	"rproxy/internal/plugin"
 	"rproxy/internal/proxy"
 )
@@ -95,14 +95,14 @@ func (d *Daemon) Start() error {
 				Proxy: &noopProxy{},
 			}
 			d.rulesMu.Unlock()
-			log.Printf("[%s] rule loaded (disabled)", rule.Name)
+			logger.Infof(rule.Name, "rule loaded (disabled)")
 			continue
 		}
 		if err := d.addRule(rule); err != nil {
-			log.Printf("WARN: failed to start rule %q: %v", rule.Name, err)
+			logger.Warnf(rule.Name, "failed to start rule: %v", err)
 		}
 	}
-	log.Printf("daemon started with %d/%d rules active", len(d.rules), len(d.cfg.Rules))
+	logger.SysInfof("daemon started with %d/%d rules active", len(d.rules), len(d.cfg.Rules))
 	return nil
 }
 
@@ -137,7 +137,7 @@ func (d *Daemon) addRule(rule config.Rule) error {
 		pxy = tcpProxy
 		go func() {
 			if err := tcpProxy.Serve(d.ctx, l); err != nil && err != context.Canceled {
-				log.Printf("[%s] tcp proxy exited: %v", rule.Name, err)
+				logger.Warnf(rule.Name, "tcp proxy exited: %v", err)
 			}
 		}()
 
@@ -160,7 +160,7 @@ func (d *Daemon) addRule(rule config.Rule) error {
 		pxy = udpProxy
 		go func() {
 			if err := udpProxy.Serve(d.ctx, l); err != nil && err != context.Canceled {
-				log.Printf("[%s] udp proxy exited: %v", rule.Name, err)
+				logger.Warnf(rule.Name, "udp proxy exited: %v", err)
 			}
 		}()
 
@@ -179,7 +179,7 @@ func (d *Daemon) addRule(rule config.Rule) error {
 		pxy = httpProxy
 		go func() {
 			if err := httpProxy.Serve(d.ctx, l); err != nil && err != context.Canceled {
-				log.Printf("[%s] http proxy exited: %v", rule.Name, err)
+				logger.Warnf(rule.Name, "http proxy exited: %v", err)
 			}
 		}()
 
@@ -198,7 +198,7 @@ func (d *Daemon) addRule(rule config.Rule) error {
 		pxy = wsProxy
 		go func() {
 			if err := wsProxy.Serve(d.ctx, l); err != nil && err != context.Canceled {
-				log.Printf("[%s] ws proxy exited: %v", rule.Name, err)
+				logger.Warnf(rule.Name, "ws proxy exited: %v", err)
 			}
 		}()
 	}
@@ -213,7 +213,7 @@ func (d *Daemon) addRule(rule config.Rule) error {
 	if dest == "" {
 		dest = rule.Upstream
 	}
-	log.Printf("[%s] rule added: %s -> %s (%s)", rule.Name, rule.LocalAddr, dest, rule.Protocol)
+	logger.Infof(rule.Name, "rule added: %s -> %s (%s)", rule.LocalAddr, dest, rule.Protocol)
 	return nil
 }
 
@@ -244,7 +244,7 @@ func (d *Daemon) UpdateRule(originalName string, rule config.Rule) error {
 	}
 	if info.Listener != nil {
 		if err := info.Proxy.Close(); err != nil {
-			log.Printf("[%s] close proxy for update: %v", originalName, err)
+			logger.Warnf(originalName, "close proxy for update: %v", err)
 		}
 	}
 	delete(d.rules, originalName)
@@ -268,10 +268,10 @@ func (d *Daemon) RemoveRule(name string) error {
 		return fmt.Errorf("rule %q not found", name)
 	}
 	if err := info.Proxy.Close(); err != nil {
-		log.Printf("[%s] close proxy: %v", name, err)
+		logger.Warnf(name, "close proxy: %v", err)
 	}
 	delete(d.rules, name)
-	log.Printf("[%s] rule removed", name)
+	logger.Infof(name, "rule removed")
 	d.rulesMu.Unlock()
 
 	d.saveConfig()
@@ -288,12 +288,12 @@ func (d *Daemon) PauseRule(name string) error {
 		return fmt.Errorf("rule %q not found", name)
 	}
 	if err := info.Proxy.Close(); err != nil {
-		log.Printf("[%s] pause close: %v", name, err)
+		logger.Warnf(name, "pause close: %v", err)
 	}
 	info.Listener = nil
 	info.StartedAt = time.Time{}
 	info.Rule.Enabled = boolPtr(false)
-	log.Printf("[%s] rule paused", name)
+	logger.Infof(name, "rule paused")
 	d.rulesMu.Unlock()
 
 	d.saveConfig()
@@ -429,17 +429,17 @@ func (d *Daemon) saveConfig() {
 
 	content, err := d.ExportConfig()
 	if err != nil {
-		log.Printf("ERROR: failed to export config: %v", err)
+		logger.SysErrorf("failed to export config: %v", err)
 		return
 	}
 
 	tmpPath := d.configPath + ".tmp"
 	if err := os.WriteFile(tmpPath, []byte(content), 0644); err != nil {
-		log.Printf("ERROR: failed to write config tmp: %v", err)
+		logger.SysErrorf("failed to write config tmp: %v", err)
 		return
 	}
 	if err := os.Rename(tmpPath, d.configPath); err != nil {
-		log.Printf("ERROR: failed to rename config: %v", err)
+		logger.SysErrorf("failed to rename config: %v", err)
 		return
 	}
 }
@@ -464,7 +464,7 @@ func (d *Daemon) ImportConfig(tomlContent string) error {
 
 // Shutdown gracefully stops all proxies and cancels the daemon context.
 func (d *Daemon) Shutdown() {
-	log.Println("daemon shutting down...")
+	logger.SysInfof("daemon shutting down...")
 	d.cancel()
 
 	d.rulesMu.Lock()
@@ -472,10 +472,10 @@ func (d *Daemon) Shutdown() {
 
 	for name, info := range d.rules {
 		if err := info.Proxy.Close(); err != nil {
-			log.Printf("[%s] close: %v", name, err)
+			logger.Warnf(name, "close: %v", err)
 		}
 	}
-	log.Println("daemon stopped")
+	logger.SysInfof("daemon stopped")
 }
 
 // WaitForSignal blocks until SIGINT or SIGTERM is received, then calls
@@ -484,7 +484,7 @@ func (d *Daemon) WaitForSignal() {
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 	sig := <-sigCh
-	log.Printf("received signal: %v", sig)
+	logger.SysInfof("received signal: %v", sig)
 	d.Shutdown()
 }
 
