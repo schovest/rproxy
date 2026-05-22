@@ -163,3 +163,71 @@ func TestWSProxyWithPath(t *testing.T) {
 		t.Errorf("upstream received path %q, want %q", path, "/ws/chat")
 	}
 }
+
+// TestWSProxyCrossOrigin ensures the proxy accepts WebSocket handshakes from
+// clients whose Origin header does not match the proxy Host (e.g. Hoppscotch,
+// browser extensions, native apps). A reverse proxy should not enforce
+// same-origin policy — that decision belongs to the upstream service.
+func TestWSProxyCrossOrigin(t *testing.T) {
+	upstreamServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+		if err != nil {
+			return
+		}
+		defer conn.CloseNow()
+		ctx := context.Background()
+		for {
+			msgType, msg, err := conn.Read(ctx)
+			if err != nil {
+				break
+			}
+			if err := conn.Write(ctx, msgType, msg); err != nil {
+				break
+			}
+		}
+	}))
+	defer upstreamServer.Close()
+
+	wsUpstream := "ws://" + strings.TrimPrefix(upstreamServer.URL, "http://")
+
+	local, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer local.Close()
+
+	serveCtx, serveCancel := context.WithCancel(context.Background())
+	defer serveCancel()
+
+	pxy := &WSProxy{
+		Name:      "test-ws-crossorigin",
+		LocalAddr: local.Addr().String(),
+		Upstream:  wsUpstream,
+	}
+	go pxy.Serve(serveCtx, local)
+	time.Sleep(100 * time.Millisecond)
+
+	clientCtx, clientCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer clientCancel()
+
+	hdr := http.Header{}
+	hdr.Set("Origin", "http://app.hoppscotch")
+	clientConn, _, err := websocket.Dial(clientCtx, "ws://"+local.Addr().String(), &websocket.DialOptions{
+		HTTPHeader: hdr,
+	})
+	if err != nil {
+		t.Fatalf("dial proxy with cross-origin header: %v", err)
+	}
+	defer clientConn.CloseNow()
+
+	if err := wsjson.Write(clientCtx, clientConn, "hi"); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	var resp string
+	if err := wsjson.Read(clientCtx, clientConn, &resp); err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if resp != "hi" {
+		t.Errorf("got %q, want %q", resp, "hi")
+	}
+}
