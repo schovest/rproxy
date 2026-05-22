@@ -1,6 +1,23 @@
 package main
 
-import "fmt"
+import (
+	"fmt"
+	"runtime"
+
+	"github.com/spf13/cobra"
+)
+
+var versionCmd = &cobra.Command{
+	Use:   "version",
+	Short: "Show version information",
+	Run: func(cmd *cobra.Command, args []string) {
+		fmt.Println(formatLongVersion(
+			version, commit, buildDate,
+			runtime.Version(),
+			runtime.GOOS+"/"+runtime.GOARCH,
+		))
+	},
+}
 
 func formatShortVersion(version, commit string) string {
 	return fmt.Sprintf("rproxy version %s, build %s", version, commit)
