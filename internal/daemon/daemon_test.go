@@ -196,3 +196,105 @@ enabled = false
 		t.Error("disabled rule should not have listener")
 	}
 }
+
+// TestListRuleOrderStability verifies that the rules listing order remains
+// stable after pause/resume/update. Regression test: previously these
+// operations would shuffle a rule's position in the list because the
+// underlying map iteration order is randomized by Go.
+func TestListRuleOrderStability(t *testing.T) {
+	cfg, _ := config.ParseString(`[server]`)
+	d := New(cfg)
+	if err := d.Start(); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer d.Shutdown()
+
+	names := []string{"alpha", "bravo", "charlie", "delta", "echo"}
+	for _, n := range names {
+		r := config.Rule{
+			Name:       n,
+			LocalAddr:  "127.0.0.1:0",
+			RemoteAddr: "127.0.0.1:80",
+			Protocol:   "tcp",
+		}
+		if err := d.AddRule(r); err != nil {
+			t.Fatalf("AddRule %q: %v", n, err)
+		}
+	}
+
+	listNames := func() []string {
+		dtos := d.ListRuleDTOs()
+		out := make([]string, len(dtos))
+		for i, r := range dtos {
+			out[i] = r.Name
+		}
+		return out
+	}
+
+	initial := listNames()
+	if len(initial) != len(names) {
+		t.Fatalf("expected %d rules, got %d", len(names), len(initial))
+	}
+	for i, want := range names {
+		if initial[i] != want {
+			t.Fatalf("initial order: want %v, got %v", names, initial)
+		}
+	}
+
+	// Pause a middle rule — must stay in place.
+	if err := d.PauseRule("charlie"); err != nil {
+		t.Fatalf("PauseRule: %v", err)
+	}
+	after := listNames()
+	for i, want := range names {
+		if after[i] != want {
+			t.Errorf("after pause: want %v, got %v", names, after)
+			break
+		}
+	}
+
+	// Resume — must still stay in place.
+	if err := d.ResumeRule("charlie"); err != nil {
+		t.Fatalf("ResumeRule: %v", err)
+	}
+	after = listNames()
+	for i, want := range names {
+		if after[i] != want {
+			t.Errorf("after resume: want %v, got %v", names, after)
+			break
+		}
+	}
+
+	// Update a middle rule — must keep its position.
+	updated := config.Rule{
+		Name:       "bravo-renamed",
+		LocalAddr:  "127.0.0.1:0",
+		RemoteAddr: "127.0.0.1:81",
+		Protocol:   "tcp",
+	}
+	if err := d.UpdateRule("bravo", updated); err != nil {
+		t.Fatalf("UpdateRule: %v", err)
+	}
+	expected := []string{"alpha", "bravo-renamed", "charlie", "delta", "echo"}
+	after = listNames()
+	for i, want := range expected {
+		if after[i] != want {
+			t.Errorf("after update: want %v, got %v", expected, after)
+			break
+		}
+	}
+
+	// Add a new rule — must go to the end.
+	if err := d.AddRule(config.Rule{
+		Name:       "foxtrot",
+		LocalAddr:  "127.0.0.1:0",
+		RemoteAddr: "127.0.0.1:80",
+		Protocol:   "tcp",
+	}); err != nil {
+		t.Fatalf("AddRule foxtrot: %v", err)
+	}
+	after = listNames()
+	if after[len(after)-1] != "foxtrot" {
+		t.Errorf("new rule should be appended at end, got %v", after)
+	}
+}

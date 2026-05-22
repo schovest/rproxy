@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"sort"
 	"sync"
 	"syscall"
 	"time"
@@ -19,10 +20,14 @@ import (
 
 // RuleInfo holds the runtime state for a single forwarding rule.
 type RuleInfo struct {
-	Rule     config.Rule
-	Listener any // net.Listener for TCP, *net.UDPConn for UDP
+	Rule      config.Rule
+	Listener  any // net.Listener for TCP, *net.UDPConn for UDP
 	StartedAt time.Time
-	Proxy    interface {
+	// Order is a monotonically increasing sequence number assigned when the
+	// rule is first added. It is preserved across PauseRule/ResumeRule/
+	// UpdateRule so that listings remain in a stable, user-meaningful order.
+	Order int
+	Proxy interface {
 		Close() error
 		ConnCount() int64
 		Stats() proxy.ProxyStatsSnapshot
@@ -49,6 +54,7 @@ type Daemon struct {
 	cfg        *config.Config
 	rules      map[string]*RuleInfo
 	rulesMu    sync.RWMutex
+	nextOrder  int
 	ctx        context.Context
 	cancel     context.CancelFunc
 	pluginReg  map[string]plugin.Plugin
@@ -90,15 +96,17 @@ func (d *Daemon) Start() error {
 		rule := d.cfg.Rules[i]
 		if !rule.IsEnabled() {
 			d.rulesMu.Lock()
+			d.nextOrder++
 			d.rules[rule.Name] = &RuleInfo{
 				Rule:  rule,
+				Order: d.nextOrder,
 				Proxy: &noopProxy{},
 			}
 			d.rulesMu.Unlock()
 			logger.Infof(rule.Name, "rule loaded (disabled)")
 			continue
 		}
-		if err := d.addRule(rule); err != nil {
+		if err := d.addRule(rule, 0); err != nil {
 			logger.Warnf(rule.Name, "failed to start rule: %v", err)
 		}
 	}
@@ -106,7 +114,12 @@ func (d *Daemon) Start() error {
 	return nil
 }
 
-func (d *Daemon) addRule(rule config.Rule) error {
+// addRule starts a rule and registers it in the rules map. If preserveOrder
+// is > 0, that value is used as the rule's Order (caller-managed, e.g. when
+// re-creating a rule via UpdateRule/ResumeRule so its position in listings
+// stays stable). If preserveOrder is 0, a fresh monotonically increasing
+// order is assigned.
+func (d *Daemon) addRule(rule config.Rule, preserveOrder int) error {
 	d.rulesMu.Lock()
 	defer d.rulesMu.Unlock()
 
@@ -203,10 +216,18 @@ func (d *Daemon) addRule(rule config.Rule) error {
 		}()
 	}
 
+	order := preserveOrder
+	if order <= 0 {
+		d.nextOrder++
+		order = d.nextOrder
+	} else if order > d.nextOrder {
+		d.nextOrder = order
+	}
 	d.rules[rule.Name] = &RuleInfo{
 		Rule:      rule,
 		Listener:  listener,
 		StartedAt: time.Now(),
+		Order:     order,
 		Proxy:     pxy,
 	}
 	dest := rule.RemoteAddr
@@ -222,7 +243,7 @@ func (d *Daemon) AddRule(rule config.Rule) error {
 	if err := rule.Validate(); err != nil {
 		return err
 	}
-	if err := d.addRule(rule); err != nil {
+	if err := d.addRule(rule, 0); err != nil {
 		return err
 	}
 	d.saveConfig()
@@ -247,11 +268,12 @@ func (d *Daemon) UpdateRule(originalName string, rule config.Rule) error {
 			logger.Warnf(originalName, "close proxy for update: %v", err)
 		}
 	}
+	prevOrder := info.Order
 	delete(d.rules, originalName)
 	d.rulesMu.Unlock()
 
-	// Start the new rule
-	if err := d.addRule(rule); err != nil {
+	// Start the new rule, preserving the original position in listings.
+	if err := d.addRule(rule, prevOrder); err != nil {
 		return err
 	}
 
@@ -310,6 +332,7 @@ func (d *Daemon) ResumeRule(name string) error {
 		return fmt.Errorf("rule %q not found", name)
 	}
 	rule := info.Rule
+	prevOrder := info.Order
 	rule.Enabled = boolPtr(true)
 	d.rulesMu.RUnlock()
 
@@ -317,7 +340,7 @@ func (d *Daemon) ResumeRule(name string) error {
 	delete(d.rules, name)
 	d.rulesMu.Unlock()
 
-	if err := d.addRule(rule); err != nil {
+	if err := d.addRule(rule, prevOrder); err != nil {
 		return err
 	}
 	d.saveConfig()
@@ -341,15 +364,19 @@ func (d *Daemon) Uptime() time.Duration {
 	return time.Since(d.startedAt)
 }
 
-// ListRules returns a snapshot of all active rules.
+// ListRules returns a snapshot of all active rules, sorted by their
+// insertion-order sequence so listings stay stable across pause/resume/edit.
 func (d *Daemon) ListRules() []RuleInfo {
 	d.rulesMu.RLock()
 	defer d.rulesMu.RUnlock()
 
-	var result []RuleInfo
+	result := make([]RuleInfo, 0, len(d.rules))
 	for _, info := range d.rules {
 		result = append(result, *info)
 	}
+	sort.Slice(result, func(i, j int) bool {
+		return result[i].Order < result[j].Order
+	})
 	return result
 }
 
@@ -368,27 +395,42 @@ type RuleDTO struct {
 	ConnTotal  int64  `json:"conn_total"`
 }
 
-// ListRuleDTOs returns a JSON-safe snapshot of all active rules.
+// ListRuleDTOs returns a JSON-safe snapshot of all active rules, sorted by
+// their insertion-order sequence so listings stay stable across pause/resume/edit.
 func (d *Daemon) ListRuleDTOs() []RuleDTO {
 	d.rulesMu.RLock()
 	defer d.rulesMu.RUnlock()
 
-	var result []RuleDTO
+	type dtoWithOrder struct {
+		dto   RuleDTO
+		order int
+	}
+	items := make([]dtoWithOrder, 0, len(d.rules))
 	for _, info := range d.rules {
 		st := info.Proxy.Stats()
-		result = append(result, RuleDTO{
-			Name:       info.Rule.Name,
-			LocalAddr:  info.Rule.LocalAddr,
-			RemoteAddr: info.Rule.RemoteAddr,
-			Protocol:   info.Rule.Protocol,
-			Upstream:   info.Rule.Upstream,
-			Enabled:    info.Rule.IsEnabled(),
-			Active:     info.Listener != nil,
-			ConnCount:  st.ConnCount,
-			BytesIn:    st.BytesIn,
-			BytesOut:   st.BytesOut,
-			ConnTotal:  st.ConnTotal,
+		items = append(items, dtoWithOrder{
+			dto: RuleDTO{
+				Name:       info.Rule.Name,
+				LocalAddr:  info.Rule.LocalAddr,
+				RemoteAddr: info.Rule.RemoteAddr,
+				Protocol:   info.Rule.Protocol,
+				Upstream:   info.Rule.Upstream,
+				Enabled:    info.Rule.IsEnabled(),
+				Active:     info.Listener != nil,
+				ConnCount:  st.ConnCount,
+				BytesIn:    st.BytesIn,
+				BytesOut:   st.BytesOut,
+				ConnTotal:  st.ConnTotal,
+			},
+			order: info.Order,
 		})
+	}
+	sort.Slice(items, func(i, j int) bool {
+		return items[i].order < items[j].order
+	})
+	result := make([]RuleDTO, len(items))
+	for i, item := range items {
+		result[i] = item.dto
 	}
 	return result
 }
