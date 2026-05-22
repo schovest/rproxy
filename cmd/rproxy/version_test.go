@@ -32,3 +32,33 @@ func TestFormatShortVersion(t *testing.T) {
 		})
 	}
 }
+
+func TestFormatLongVersion(t *testing.T) {
+	got := formatLongVersion(
+		"v1.1.2",
+		"5b43c08",
+		"2026-05-22T10:30:00Z",
+		"go1.23.4",
+		"linux/amd64",
+	)
+	want := "rproxy v1.1.2\n" +
+		"  Commit:     5b43c08\n" +
+		"  Built:      2026-05-22T10:30:00Z\n" +
+		"  Go version: go1.23.4\n" +
+		"  OS/Arch:    linux/amd64"
+	if got != want {
+		t.Errorf("formatLongVersion output mismatch:\n got: %q\nwant: %q", got, want)
+	}
+}
+
+func TestFormatLongVersionUnknown(t *testing.T) {
+	got := formatLongVersion("dev", "unknown", "unknown", "go1.23.4", "linux/amd64")
+	want := "rproxy dev\n" +
+		"  Commit:     unknown\n" +
+		"  Built:      unknown\n" +
+		"  Go version: go1.23.4\n" +
+		"  OS/Arch:    linux/amd64"
+	if got != want {
+		t.Errorf("formatLongVersion (unknown) output mismatch:\n got: %q\nwant: %q", got, want)
+	}
+}
