@@ -5,6 +5,18 @@ All notable changes to rproxy are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.2] - 2026-05-22
+
+### Fixed
+
+- 规则列表顺序不再因 pause/resume/编辑而抖动。之前 `ListRules` /
+  `ListRuleDTOs` 直接遍历 `map[string]*RuleInfo`，Go 的 map 迭代
+  顺序是随机的，导致每次前端 `fetch()` 后行位置都会洗牌，点击
+  「暂停」可能让该行立刻跳到中间或末尾。`RuleInfo` 新增单调递增的
+  `Order` 字段，`UpdateRule` / `ResumeRule` 复用旧序号以保留位置，
+  新规则追加到末尾，列表返回前按 `Order` 排序。CLI `list` 命令同样
+  受益。
+
 ## [1.1.1] - 2026-05-22
 
 ### Fixed
