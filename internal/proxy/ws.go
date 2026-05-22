@@ -47,8 +47,9 @@ func (p *WSProxy) Serve(ctx context.Context, listener net.Listener) error {
 		p.wg.Add(1)
 		defer p.wg.Done()
 
-		// Accept client WS connection
-		clientConn, err := websocket.Accept(w, r, nil)
+		// Accept client WS connection (skip origin check — same-origin
+		// policy is the upstream service's responsibility, not the proxy's)
+		clientConn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
 		if err != nil {
 			logger.Warnf(p.Name, "ws accept: %v", err)
 			return
