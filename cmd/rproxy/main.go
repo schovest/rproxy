@@ -171,6 +171,11 @@ var updateCmd = &cobra.Command{
 }
 
 func init() {
+	shortVer := formatShortVersion(version, commit)
+	rootCmd.Long = shortVer + "\n\nA reverse proxy tool for TCP, UDP, HTTP, and WebSocket forwarding."
+	rootCmd.Version = shortVer
+	rootCmd.SetVersionTemplate("{{.Version}}\n")
+
 	rootCmd.AddCommand(runCmd, addCmd, removeCmd, listCmd, statusCmd, updateCmd, versionCmd)
 
 	runCmd.Flags().StringVarP(&configPath, "config", "c", "config.toml", "Config file path")
