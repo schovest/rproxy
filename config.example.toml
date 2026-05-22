@@ -1,36 +1,31 @@
 [server]
-control_addr = "0.0.0.0:9527"
+control_addr = "127.0.0.1:9529"
 
-# L4 TCP transparent forwarding (domain auto-resolved)
 [[rules]]
-name = "ssh-proxy"
-local_addr = "0.0.0.0:2222"
-remote_addr = "192.168.1.100:22"
+name = "tcp"
+local_addr = "0.0.0.0:44444"
+remote_addr = "119.29.29.29:80"
 protocol = "tcp"
+enabled = false
 
 [[rules]]
-name = "domain-tcp"
-local_addr = "0.0.0.0:8081"
-remote_addr = "example.com:443"
-protocol = "tcp"
-
-# L4 UDP
-[[rules]]
-name = "dns-forward"
-local_addr = "0.0.0.0:5353"
-remote_addr = "8.8.8.8:53"
+name = "dns"
+local_addr = "127.0.0.1:55353"
+remote_addr = "223.5.5.5:53"
 protocol = "udp"
+enabled = false
 
-# L7 HTTP reverse proxy (local plaintext -> remote HTTPS)
 [[rules]]
-name = "google-proxy"
-local_addr = "0.0.0.0:8080"
-upstream = "https://www.google.com"
-protocol = "http"
-
-# L7 WebSocket reverse proxy (local WS -> remote WSS)
-[[rules]]
-name = "ws-proxy"
-local_addr = "0.0.0.0:9090"
-upstream = "wss://echo.example.com/ws"
+name = "ws"
+local_addr = "0.0.0.0:44479"
+upstream = "wss://echo.websocket.org"
 protocol = "ws"
+enabled = false
+
+[[rules]]
+name = "http"
+local_addr = "0.0.0.0:44466"
+upstream = "http://example.com:80"
+protocol = "http"
+enabled = false
+
