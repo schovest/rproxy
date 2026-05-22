@@ -5,6 +5,15 @@ All notable changes to rproxy are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.1] - 2026-05-22
+
+### Fixed
+
+- WebSocket 代理跳过 `Origin` 同源校验：作为反向代理不应代替上游
+  服务执行同源策略。修复 Hoppscotch、浏览器扩展、其他主机来的页面
+  连接时出现 `request Origin is not authorized for Host` 的 403
+  拒绝问题。
+
 ## [1.1.0] - 2026-05-22
 
 ### Added
