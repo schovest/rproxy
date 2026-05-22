@@ -16,6 +16,8 @@ var (
 	configPath  string
 	controlAddr string
 	version     = "dev"
+	commit      = "unknown"
+	buildDate   = "unknown"
 )
 
 var rootCmd = &cobra.Command{
@@ -169,7 +171,12 @@ var updateCmd = &cobra.Command{
 }
 
 func init() {
-	rootCmd.AddCommand(runCmd, addCmd, removeCmd, listCmd, statusCmd, updateCmd)
+	shortVer := formatShortVersion(version, commit)
+	rootCmd.Long = shortVer + "\n\nA reverse proxy tool for TCP, UDP, HTTP, and WebSocket forwarding."
+	rootCmd.Version = shortVer
+	rootCmd.SetVersionTemplate("{{.Version}}\n")
+
+	rootCmd.AddCommand(runCmd, addCmd, removeCmd, listCmd, statusCmd, updateCmd, versionCmd)
 
 	runCmd.Flags().StringVarP(&configPath, "config", "c", "config.toml", "Config file path")
 	runCmd.Flags().StringVar(&controlAddr, "control", "", "Control address override")
