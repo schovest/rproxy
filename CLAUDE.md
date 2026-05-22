@@ -2,6 +2,21 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+## Workflow
+
+**所有项目迭代、新功能开发、bug 修复都必须在 git worktree 中进行，禁止直接在 `main` 分支上修改代码。**
+
+开工前调用 `superpowers:using-git-worktrees` skill 创建隔离工作区（优先使用原生 `EnterWorktree` 工具）。这样可以：
+- 保持 `main` 干净，便于随时切换上下文 / 紧急修复
+- 多任务并行不会互相污染
+- 实验性改动失败时可直接丢弃 worktree
+
+仅在以下场景可以直接在 `main` 上动手：
+- 修改 `CLAUDE.md`、`README.md`、`CHANGELOG.md` 等纯文档（且改动 trivial）
+- 用户明确指示"在 main 上改"
+
+如果发现自己已经在 `main` 上误改了业务代码，先 `git checkout --` 回退，再开 worktree 重做。
+
 ## Project Overview
 
 rproxy 是一个多协议反向代理工具，支持 TCP、UDP、HTTP、WebSocket 四种协议的透明代理，带有插件链系统、实时统计、Web UI（Svelte 5）和可选的 Wails v3 桌面模式。配置使用 TOML 格式。当前版本 v1.1.0。
