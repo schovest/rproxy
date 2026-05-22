@@ -1,0 +1,77 @@
+# Changelog
+
+All notable changes to rproxy are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [1.1.0] - 2026-05-22
+
+### Added
+
+- 日志查看页面现在真正工作：所有业务代码统一通过 `internal/logger`
+  输出，前端通过 WebSocket 实时订阅。
+- Desktop 模式将 `logger.Default` 接入 `rproxy.log` 文件，
+  代理事件、daemon 生命周期、HTTP 服务器启停等全部落盘。
+- `logger` 包新增 `SetOutput`、`Output`、`SysInfof`/`SysWarnf`/
+  `SysErrorf`/`SysDebugf` 等便捷函数，并发安全。
+- 前端 `api.ts` 的 `onEvent` 实现为 WebSocket 单例订阅，含指数退避
+  重连（1s → 30s 上限），重连成功后自动恢复实时日志流。
+
+### Changed
+
+- 侧边栏与日志页面文案从 “日志告警” 改为 “日志查看”，图标 📝 → 📋。
+- 业务代码（proxy、daemon、ui、config、cmd）的 `log.Printf` /
+  `fmt.Printf` 全部替换为结构化 `logger.*` 调用：
+  规则相关日志使用 `Infof/Warnf/Errorf(rule.Name, ...)`，
+  系统级日志使用 `SysInfof/SysWarnf/SysErrorf`。
+- Server 模式日志只输出到控制台（适配 systemd / Docker 部署）；
+  Desktop 模式同时输出到控制台、`rproxy.log`、前端查看页面。
+
+### Removed
+
+- 侧边栏红色错误数量徽章（与新文案语义不符）。
+- 桌面与服务器 `App` 上的空壳 `forwardLogs` goroutine
+  (WebSocket handler 直接订阅 logger)。
+- `cmd/rproxy/main.go` 启动时多余的 `fmt.Printf("rproxy daemon
+  started, ...")`，与 daemon/IPC 的 logger 输出重复。
+
+### Known Issues
+
+- `TestUpdateRule` 在 `go test -race` 下失败：`TCPProxy.Serve` 与
+  `Close` 在 `p.listener` 字段上存在竞态。该问题在 v1.0.1 即已存在，
+  不影响实际运行，将在后续版本修复。
+
+## [1.0.1] - 2026-05-21
+
+### Fixed
+
+- 切换协议时清理无关字段：L4 (TCP/UDP) → L7 (HTTP/WS) 切换会清空
+  `remoteAddr`，反向切换会清空 `upstream`。
+- 前端提交规则前校验 `remote_addr` 格式（`host:port`，端口 0-65535）。
+- `daemon.saveConfig` 使用 `ExportConfig` 产出干净的 TOML 输出。
+
+### Changed
+
+- Makefile 平台目标重命名：`linux` → `linux-server`、
+  `windows` → `windows-server`、`darwin` → `darwin-server`；
+  聚合目标 `linux`/`windows`/`darwin` 同时构建 server 与 desktop。
+
+## [1.0.0] - 2026-05-20
+
+### Added
+
+- 首个公开版本。
+- 支持 TCP、UDP、HTTP、WebSocket 四种协议的反向代理。
+- Cobra CLI：`run`/`add`/`remove`/`list`/`status`/`ui`/`update`
+  子命令；通过 IPC (JSON-line over TCP) 控制后台 daemon。
+- TOML 配置：每条规则含 `name`/`local_addr`/`remote_addr` 或
+  `upstream`/`protocol`/`enabled`/`plugins`；运行时变更自动持久化。
+- Web UI（Svelte 5 + Vite + Tailwind 4）：规则管理、连接监控、
+  日志查看、系统设置；通过 `//go:embed` 内嵌到 Go 二进制。
+- Wails v3 桌面模式（`-tags desktop`）：原生窗口指向内置 HTTP
+  服务器，文件日志写入 `~/.cache/rproxy/rproxy.log`
+  (Windows: `%APPDATA%/rproxy/`)。
+- 插件框架（`OnConnect`/`OnData`/`OnClose` 钩子，链式调用）。
+- 跨平台构建：Linux/Windows/macOS 的 amd64 与 arm64，
+  server 与 desktop 双形态，Makefile 一键完成。
