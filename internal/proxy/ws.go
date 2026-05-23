@@ -2,11 +2,13 @@ package proxy
 
 import (
 	"context"
+	"crypto/tls"
 	"net"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
+	"time"
 
 	"nhooyr.io/websocket"
 
@@ -19,6 +21,9 @@ type WSProxy struct {
 	LocalAddr string
 	Upstream  string
 	Plugins   *plugin.Chain
+
+	KeepAlive     bool
+	KeepAliveIdle time.Duration
 
 	server    *http.Server
 	stats     ProxyStats
@@ -34,9 +39,37 @@ func (p *WSProxy) Stats() ProxyStatsSnapshot {
 }
 
 func (p *WSProxy) Serve(ctx context.Context, listener net.Listener) error {
+	if p.KeepAlive {
+		idle := p.KeepAliveIdle
+		if idle == 0 {
+			idle = defaultKeepAliveIdle
+		}
+		listener = &keepAliveListener{Listener: listener, idle: idle}
+	}
+
 	upstreamURL, err := url.Parse(p.Upstream)
 	if err != nil {
 		return err
+	}
+
+	var dialOpts *websocket.DialOptions
+	if p.KeepAlive {
+		idle := p.KeepAliveIdle
+		if idle == 0 {
+			idle = defaultKeepAliveIdle
+		}
+		dialOpts = &websocket.DialOptions{
+			HTTPClient: &http.Client{
+				Transport: &http.Transport{
+					DialContext: (&net.Dialer{
+						KeepAlive: idle,
+					}).DialContext,
+					TLSClientConfig: &tls.Config{
+						MinVersion: tls.VersionTLS12,
+					},
+				},
+			},
+		}
 	}
 
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -60,7 +93,7 @@ func (p *WSProxy) Serve(ctx context.Context, listener net.Listener) error {
 		targetURL := buildWSUpstreamURL(upstreamURL, r.URL)
 
 		// Dial upstream WS connection
-		upstreamConn, _, err := websocket.Dial(ctx, targetURL, nil)
+		upstreamConn, _, err := websocket.Dial(ctx, targetURL, dialOpts)
 		if err != nil {
 			logger.Warnf(p.Name, "ws dial %s: %v", targetURL, err)
 			return

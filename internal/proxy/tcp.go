@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"sync"
+	"time"
 
 	"rproxy/internal/logger"
 	"rproxy/internal/plugin"
@@ -16,6 +17,9 @@ type TCPProxy struct {
 	LocalAddr  string
 	RemoteAddr string
 	Plugins    *plugin.Chain
+
+	KeepAlive     bool
+	KeepAliveIdle time.Duration
 
 	listener  net.Listener
 	stats     ProxyStats
@@ -32,6 +36,13 @@ func (p *TCPProxy) Stats() ProxyStatsSnapshot {
 
 func (p *TCPProxy) Serve(ctx context.Context, listener net.Listener) error {
 	p.listener = listener
+	if p.KeepAlive {
+		idle := p.KeepAliveIdle
+		if idle == 0 {
+			idle = defaultKeepAliveIdle
+		}
+		listener = &keepAliveListener{Listener: listener, idle: idle}
+	}
 	if p.Plugins == nil {
 		p.Plugins = plugin.NewChain()
 	}
@@ -74,6 +85,16 @@ func (p *TCPProxy) handleConn(ctx context.Context, local net.Conn) {
 		return
 	}
 	defer upstream.Close()
+	if p.KeepAlive {
+		if tc, ok := upstream.(*net.TCPConn); ok {
+			idle := p.KeepAliveIdle
+			if idle == 0 {
+				idle = defaultKeepAliveIdle
+			}
+			tc.SetKeepAlive(true)
+			tc.SetKeepAlivePeriod(idle)
+		}
+	}
 
 	if err := p.Plugins.OnConnect(local.RemoteAddr(), upstream.RemoteAddr()); err != nil {
 		logger.Warnf(p.Name, "plugin OnConnect: %v", err)

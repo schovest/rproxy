@@ -8,6 +8,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"strings"
+	"time"
 	"sync"
 
 	"rproxy/internal/logger"
@@ -19,7 +20,9 @@ type HTTPProxy struct {
 	LocalAddr string
 	Upstream  string
 	Plugins   *plugin.Chain
-	Transport *http.Transport
+	Transport     *http.Transport
+	KeepAlive     bool
+	KeepAliveIdle time.Duration
 
 	server    *http.Server
 	stats     ProxyStats
@@ -35,6 +38,14 @@ func (p *HTTPProxy) Stats() ProxyStatsSnapshot {
 }
 
 func (p *HTTPProxy) Serve(ctx context.Context, listener net.Listener) error {
+	if p.KeepAlive {
+		idle := p.KeepAliveIdle
+		if idle == 0 {
+			idle = defaultKeepAliveIdle
+		}
+		listener = &keepAliveListener{Listener: listener, idle: idle}
+	}
+
 	target, err := url.Parse(p.Upstream)
 	if err != nil {
 		return err
@@ -57,7 +68,17 @@ func (p *HTTPProxy) Serve(ctx context.Context, listener net.Listener) error {
 	if p.Transport != nil {
 		rp.Transport = p.Transport
 	} else {
+		keepAliveIdle := time.Duration(0)
+		if p.KeepAlive {
+			keepAliveIdle = p.KeepAliveIdle
+			if keepAliveIdle == 0 {
+				keepAliveIdle = defaultKeepAliveIdle
+			}
+		}
 		rp.Transport = &http.Transport{
+			DialContext: (&net.Dialer{
+				KeepAlive: keepAliveIdle,
+			}).DialContext,
 			TLSClientConfig: &tls.Config{
 				MinVersion: tls.VersionTLS12,
 			},
