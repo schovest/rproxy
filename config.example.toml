@@ -1,5 +1,14 @@
 [server]
 control_addr = "127.0.0.1:9529"
+[tcp]
+keepalive = true
+
+[http]
+keepalive = true
+
+[ws]
+keepalive = true
+
 
 [[rules]]
 name = "tcp"
