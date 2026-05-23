@@ -298,3 +298,46 @@ func TestListRuleOrderStability(t *testing.T) {
 		t.Errorf("new rule should be appended at end, got %v", after)
 	}
 }
+func TestExportConfigKeepAliveSections(t *testing.T) {
+	cfg, _ := config.ParseString(`[server]
+[tcp]
+keepalive = true
+
+[http]
+keepalive = false
+
+[ws]
+
+[[rules]]
+name = "test-tcp"
+local_addr = "127.0.0.1:0"
+remote_addr = "127.0.0.1:80"
+protocol = "tcp"
+`)
+	d := New(cfg)
+	if err := d.Start(); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer d.Shutdown()
+
+	content, err := d.ExportConfig()
+	if err != nil {
+		t.Fatalf("ExportConfig: %v", err)
+	}
+
+	if !strings.Contains(content, "[tcp]") {
+		t.Error("ExportConfig missing [tcp] section")
+	}
+	if !strings.Contains(content, "[http]") {
+		t.Error("ExportConfig missing [http] section")
+	}
+	if !strings.Contains(content, "[ws]") {
+		t.Error("ExportConfig missing [ws] section")
+	}
+	if !strings.Contains(content, "keepalive = true") {
+		t.Error("ExportConfig missing keepalive = true")
+	}
+	if !strings.Contains(content, "keepalive = false") {
+		t.Error("ExportConfig missing keepalive = false")
+	}
+}

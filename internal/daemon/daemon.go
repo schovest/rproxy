@@ -445,6 +445,14 @@ func (d *Daemon) ExportConfig() (string, error) {
 	buf.WriteString(fmt.Sprintf("control_addr = %q\n", d.cfg.Server.ControlAddr))
 	buf.WriteString(fmt.Sprintf("pid_file = %q\n\n", d.cfg.Server.PidFile))
 
+	buf.WriteString("[tcp]\n")
+	buf.WriteString(fmt.Sprintf("keepalive = %v\n\n", d.cfg.TCP.IsKeepAlive()))
+
+	buf.WriteString("[http]\n")
+	buf.WriteString(fmt.Sprintf("keepalive = %v\n\n", d.cfg.HTTP.IsKeepAlive()))
+
+	buf.WriteString("[ws]\n")
+	buf.WriteString(fmt.Sprintf("keepalive = %v\n\n", d.cfg.WS.IsKeepAlive()))
 	for _, info := range d.ListRules() {
 		buf.WriteString("[[rules]]\n")
 		buf.WriteString(fmt.Sprintf("name = %q\n", info.Rule.Name))
