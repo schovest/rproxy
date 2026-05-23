@@ -33,8 +33,35 @@ func (r *Rule) IsEnabled() bool {
 	return r.Enabled == nil || *r.Enabled
 }
 
+type TCPConfig struct {
+	KeepAlive *bool `toml:"keepalive,omitempty"`
+}
+
+func (c TCPConfig) IsKeepAlive() bool {
+	return c.KeepAlive == nil || *c.KeepAlive
+}
+
+type HTTPConfig struct {
+	KeepAlive *bool `toml:"keepalive,omitempty"`
+}
+
+func (c HTTPConfig) IsKeepAlive() bool {
+	return c.KeepAlive == nil || *c.KeepAlive
+}
+
+type WSConfig struct {
+	KeepAlive *bool `toml:"keepalive,omitempty"`
+}
+
+func (c WSConfig) IsKeepAlive() bool {
+	return c.KeepAlive == nil || *c.KeepAlive
+}
+
 type Config struct {
 	Server ServerConfig `toml:"server"`
+	TCP    TCPConfig    `toml:"tcp"`
+	HTTP   HTTPConfig   `toml:"http"`
+	WS     WSConfig     `toml:"ws"`
 	Rules  []Rule       `toml:"rules"`
 }
 

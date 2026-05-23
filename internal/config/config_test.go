@@ -350,3 +350,53 @@ func TestRuleValidate(t *testing.T) {
 		})
 	}
 }
+func TestTCPConfigIsKeepAlive(t *testing.T) {
+	t.Run("nil defaults to true", func(t *testing.T) {
+		cfg := TCPConfig{}
+		if !cfg.IsKeepAlive() {
+			t.Error("expected IsKeepAlive() = true when KeepAlive is nil")
+		}
+	})
+	t.Run("explicit true", func(t *testing.T) {
+		cfg := TCPConfig{KeepAlive: boolPtr(true)}
+		if !cfg.IsKeepAlive() {
+			t.Error("expected IsKeepAlive() = true when KeepAlive = true")
+		}
+	})
+	t.Run("explicit false", func(t *testing.T) {
+		cfg := TCPConfig{KeepAlive: boolPtr(false)}
+		if cfg.IsKeepAlive() {
+			t.Error("expected IsKeepAlive() = false when KeepAlive = false")
+		}
+	})
+}
+
+func TestHTTPConfigIsKeepAlive(t *testing.T) {
+	t.Run("nil defaults to true", func(t *testing.T) {
+		cfg := HTTPConfig{}
+		if !cfg.IsKeepAlive() {
+			t.Error("expected IsKeepAlive() = true when KeepAlive is nil")
+		}
+	})
+	t.Run("explicit false", func(t *testing.T) {
+		cfg := HTTPConfig{KeepAlive: boolPtr(false)}
+		if cfg.IsKeepAlive() {
+			t.Error("expected IsKeepAlive() = false when KeepAlive = false")
+		}
+	})
+}
+
+func TestWSConfigIsKeepAlive(t *testing.T) {
+	t.Run("nil defaults to true", func(t *testing.T) {
+		cfg := WSConfig{}
+		if !cfg.IsKeepAlive() {
+			t.Error("expected IsKeepAlive() = true when KeepAlive is nil")
+		}
+	})
+	t.Run("explicit false", func(t *testing.T) {
+		cfg := WSConfig{KeepAlive: boolPtr(false)}
+		if cfg.IsKeepAlive() {
+			t.Error("expected IsKeepAlive() = false when KeepAlive = false")
+		}
+	})
+}
