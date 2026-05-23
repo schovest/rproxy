@@ -400,3 +400,128 @@ func TestWSConfigIsKeepAlive(t *testing.T) {
 		}
 	})
 }
+func TestParseKeepAliveSections(t *testing.T) {
+	t.Run("all sections with keepalive true", func(t *testing.T) {
+		tomlContent := `
+[server]
+control_addr = "127.0.0.1:9527"
+
+[tcp]
+keepalive = true
+
+[http]
+keepalive = true
+
+[ws]
+keepalive = true
+
+[[rules]]
+name = "test"
+local_addr = "127.0.0.1:8080"
+remote_addr = "1.2.3.4:80"
+protocol = "tcp"
+`
+		cfg, err := ParseString(tomlContent)
+		if err != nil {
+			t.Fatalf("ParseString() error: %v", err)
+		}
+		if !cfg.TCP.IsKeepAlive() {
+			t.Error("expected TCP keepalive = true")
+		}
+		if !cfg.HTTP.IsKeepAlive() {
+			t.Error("expected HTTP keepalive = true")
+		}
+		if !cfg.WS.IsKeepAlive() {
+			t.Error("expected WS keepalive = true")
+		}
+	})
+
+	t.Run("keepalive explicitly false", func(t *testing.T) {
+		tomlContent := `
+[server]
+control_addr = "127.0.0.1:9527"
+
+[tcp]
+keepalive = false
+
+[http]
+keepalive = false
+
+[ws]
+keepalive = false
+
+[[rules]]
+name = "test"
+local_addr = "127.0.0.1:8080"
+remote_addr = "1.2.3.4:80"
+protocol = "tcp"
+`
+		cfg, err := ParseString(tomlContent)
+		if err != nil {
+			t.Fatalf("ParseString() error: %v", err)
+		}
+		if cfg.TCP.IsKeepAlive() {
+			t.Error("expected TCP keepalive = false")
+		}
+		if cfg.HTTP.IsKeepAlive() {
+			t.Error("expected HTTP keepalive = false")
+		}
+		if cfg.WS.IsKeepAlive() {
+			t.Error("expected WS keepalive = false")
+		}
+	})
+
+	t.Run("sections omitted defaults to true", func(t *testing.T) {
+		tomlContent := `
+[server]
+control_addr = "127.0.0.1:9527"
+
+[[rules]]
+name = "test"
+local_addr = "127.0.0.1:8080"
+remote_addr = "1.2.3.4:80"
+protocol = "tcp"
+`
+		cfg, err := ParseString(tomlContent)
+		if err != nil {
+			t.Fatalf("ParseString() error: %v", err)
+		}
+		if !cfg.TCP.IsKeepAlive() {
+			t.Error("expected TCP keepalive default = true")
+		}
+		if !cfg.HTTP.IsKeepAlive() {
+			t.Error("expected HTTP keepalive default = true")
+		}
+		if !cfg.WS.IsKeepAlive() {
+			t.Error("expected WS keepalive default = true")
+		}
+	})
+
+	t.Run("section present but keepalive field omitted defaults to true", func(t *testing.T) {
+		tomlContent := `
+[server]
+control_addr = "127.0.0.1:9527"
+
+[tcp]
+
+[[rules]]
+name = "test"
+local_addr = "127.0.0.1:8080"
+remote_addr = "1.2.3.4:80"
+protocol = "tcp"
+`
+		cfg, err := ParseString(tomlContent)
+		if err != nil {
+			t.Fatalf("ParseString() error: %v", err)
+		}
+		if !cfg.TCP.IsKeepAlive() {
+			t.Error("expected TCP keepalive default = true when [tcp] present but keepalive omitted")
+		}
+		if cfg.TCP.KeepAlive == nil {
+			t.Error("expected TCP.KeepAlive to be non-nil after parsing (default applied)")
+		}
+		if !*cfg.TCP.KeepAlive {
+			t.Error("expected *TCP.KeepAlive to be true")
+		}
+	})
+}

@@ -84,6 +84,15 @@ func Parse(path string) (*Config, error) {
 	if cfg.Server.PidFile == "" {
 		cfg.Server.PidFile = os.TempDir() + "/rproxy.pid"
 	}
+	if cfg.TCP.KeepAlive == nil {
+		cfg.TCP.KeepAlive = boolPtr(true)
+	}
+	if cfg.HTTP.KeepAlive == nil {
+		cfg.HTTP.KeepAlive = boolPtr(true)
+	}
+	if cfg.WS.KeepAlive == nil {
+		cfg.WS.KeepAlive = boolPtr(true)
+	}
 	for i := range cfg.Rules {
 		if cfg.Rules[i].Enabled == nil {
 			cfg.Rules[i].Enabled = boolPtr(true)
@@ -110,6 +119,15 @@ func ParseString(content string) (*Config, error) {
 	}
 	if cfg.Server.PidFile == "" {
 		cfg.Server.PidFile = os.TempDir() + "/rproxy.pid"
+	}
+	if cfg.TCP.KeepAlive == nil {
+		cfg.TCP.KeepAlive = boolPtr(true)
+	}
+	if cfg.HTTP.KeepAlive == nil {
+		cfg.HTTP.KeepAlive = boolPtr(true)
+	}
+	if cfg.WS.KeepAlive == nil {
+		cfg.WS.KeepAlive = boolPtr(true)
 	}
 	for i := range cfg.Rules {
 		if cfg.Rules[i].Enabled == nil {
