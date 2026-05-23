@@ -19,7 +19,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-rproxy 是一个多协议反向代理工具，支持 TCP、UDP、HTTP、WebSocket 四种协议的透明代理，带有插件链系统、实时统计、Web UI（Svelte 5）和可选的 Wails v3 桌面模式。配置使用 TOML 格式。当前版本 v1.1.3。
+rproxy 是一个多协议反向代理工具，支持 TCP、UDP、HTTP、WebSocket 四种协议的透明代理，带有插件链系统、实时统计、Web UI（Svelte 5）和可选的 Wails v3 桌面模式。配置使用 TOML 格式。当前版本 v1.2.0。
 
 ## Build Commands
 
