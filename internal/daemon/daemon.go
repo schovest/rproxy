@@ -146,6 +146,7 @@ func (d *Daemon) addRule(rule config.Rule, preserveOrder int) error {
 			LocalAddr:  rule.LocalAddr,
 			RemoteAddr: rule.RemoteAddr,
 			Plugins:    d.buildPluginChain(rule),
+			KeepAlive:  d.cfg.TCP.IsKeepAlive(),
 		}
 		pxy = tcpProxy
 		go func() {
@@ -188,6 +189,7 @@ func (d *Daemon) addRule(rule config.Rule, preserveOrder int) error {
 			LocalAddr: rule.LocalAddr,
 			Upstream:  rule.Upstream,
 			Plugins:   d.buildPluginChain(rule),
+			KeepAlive: d.cfg.HTTP.IsKeepAlive(),
 		}
 		pxy = httpProxy
 		go func() {
@@ -207,6 +209,7 @@ func (d *Daemon) addRule(rule config.Rule, preserveOrder int) error {
 			LocalAddr: rule.LocalAddr,
 			Upstream:  rule.Upstream,
 			Plugins:   d.buildPluginChain(rule),
+			KeepAlive: d.cfg.WS.IsKeepAlive(),
 		}
 		pxy = wsProxy
 		go func() {
