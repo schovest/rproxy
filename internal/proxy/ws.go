@@ -24,6 +24,7 @@ type WSProxy struct {
 
 	KeepAlive     bool
 	KeepAliveIdle time.Duration
+	Dialer        ProxyDialer
 
 	server    *http.Server
 	stats     ProxyStats
