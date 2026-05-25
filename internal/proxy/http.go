@@ -23,6 +23,7 @@ type HTTPProxy struct {
 	Transport     *http.Transport
 	KeepAlive     bool
 	KeepAliveIdle time.Duration
+	Dialer        ProxyDialer
 
 	server    *http.Server
 	stats     ProxyStats
@@ -75,14 +76,19 @@ func (p *HTTPProxy) Serve(ctx context.Context, listener net.Listener) error {
 				keepAliveIdle = defaultKeepAliveIdle
 			}
 		}
-		rp.Transport = &http.Transport{
-			DialContext: (&net.Dialer{
-				KeepAlive: keepAliveIdle,
-			}).DialContext,
+		transport := &http.Transport{
 			TLSClientConfig: &tls.Config{
 				MinVersion: tls.VersionTLS12,
 			},
 		}
+		if p.Dialer != nil {
+			transport.DialContext = dialContext(p.Dialer)
+		} else {
+			transport.DialContext = (&net.Dialer{
+				KeepAlive: keepAliveIdle,
+			}).DialContext
+		}
+		rp.Transport = transport
 	}
 
 	rp.ModifyResponse = func(resp *http.Response) error {

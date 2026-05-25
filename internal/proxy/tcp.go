@@ -81,6 +81,7 @@ func (p *TCPProxy) handleConn(ctx context.Context, local net.Conn) {
 	defer p.stats.DecConn()
 
 	var upstream net.Conn
+	var err error
 	if p.Dialer != nil {
 		upstream, err = p.Dialer.Dial("tcp", p.RemoteAddr)
 	} else {
