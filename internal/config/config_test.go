@@ -525,3 +525,178 @@ protocol = "tcp"
 		}
 	})
 }
+
+func TestParseProxySection(t *testing.T) {
+	t.Run("proxy section present", func(t *testing.T) {
+		tomlContent := `
+[server]
+control_addr = "127.0.0.1:9527"
+
+[proxy]
+type = "socks5"
+address = "127.0.0.1:1080"
+username = "user"
+password = "pass"
+
+[[rules]]
+name = "test"
+local_addr = "127.0.0.1:8080"
+remote_addr = "1.2.3.4:80"
+protocol = "tcp"
+`
+		cfg, err := ParseString(tomlContent)
+		if err != nil {
+			t.Fatalf("ParseString() error: %v", err)
+		}
+		if cfg.Proxy.Type != "socks5" {
+			t.Errorf("Proxy.Type = %q, want socks5", cfg.Proxy.Type)
+		}
+		if cfg.Proxy.Address != "127.0.0.1:1080" {
+			t.Errorf("Proxy.Address = %q, want 127.0.0.1:1080", cfg.Proxy.Address)
+		}
+		if cfg.Proxy.Username != "user" {
+			t.Errorf("Proxy.Username = %q, want user", cfg.Proxy.Username)
+		}
+		if cfg.Proxy.Password != "pass" {
+			t.Errorf("Proxy.Password = %q, want pass", cfg.Proxy.Password)
+		}
+		if !cfg.Proxy.IsEnabled() {
+			t.Error("expected Proxy.IsEnabled() = true")
+		}
+	})
+
+	t.Run("proxy section omitted", func(t *testing.T) {
+		tomlContent := `
+[server]
+control_addr = "127.0.0.1:9527"
+
+[[rules]]
+name = "test"
+local_addr = "127.0.0.1:8080"
+remote_addr = "1.2.3.4:80"
+protocol = "tcp"
+`
+		cfg, err := ParseString(tomlContent)
+		if err != nil {
+			t.Fatalf("ParseString() error: %v", err)
+		}
+		if cfg.Proxy.IsEnabled() {
+			t.Error("expected Proxy.IsEnabled() = false when section omitted")
+		}
+	})
+
+	t.Run("rule with proxy field", func(t *testing.T) {
+		tomlContent := `
+[server]
+control_addr = "127.0.0.1:9527"
+
+[[rules]]
+name = "test"
+local_addr = "127.0.0.1:8080"
+remote_addr = "1.2.3.4:80"
+protocol = "tcp"
+proxy = "direct"
+`
+		cfg, err := ParseString(tomlContent)
+		if err != nil {
+			t.Fatalf("ParseString() error: %v", err)
+		}
+		if cfg.Rules[0].Proxy != "direct" {
+			t.Errorf("Rule.Proxy = %q, want direct", cfg.Rules[0].Proxy)
+		}
+	})
+}
+
+func TestProxyConfigIsEnabled(t *testing.T) {
+	t.Run("empty address", func(t *testing.T) {
+		cfg := ProxyConfig{}
+		if cfg.IsEnabled() {
+			t.Error("expected IsEnabled() = false when Address is empty")
+		}
+	})
+	t.Run("with address", func(t *testing.T) {
+		cfg := ProxyConfig{Address: "127.0.0.1:1080"}
+		if !cfg.IsEnabled() {
+			t.Error("expected IsEnabled() = true when Address is set")
+		}
+	})
+}
+
+func TestRuleProxyValidation(t *testing.T) {
+	tests := []struct {
+		name    string
+		rule    Rule
+		wantErr bool
+	}{
+		{
+			name: "empty proxy (inherit global)",
+			rule: Rule{
+				Name: "r1", LocalAddr: "127.0.0.1:8080",
+				RemoteAddr: "1.2.3.4:80", Protocol: "tcp",
+			},
+			wantErr: false,
+		},
+		{
+			name: "direct proxy",
+			rule: Rule{
+				Name: "r2", LocalAddr: "127.0.0.1:8080",
+				RemoteAddr: "1.2.3.4:80", Protocol: "tcp",
+				Proxy: "direct",
+			},
+			wantErr: false,
+		},
+		{
+			name: "valid socks5 url",
+			rule: Rule{
+				Name: "r3", LocalAddr: "127.0.0.1:8080",
+				RemoteAddr: "1.2.3.4:80", Protocol: "tcp",
+				Proxy: "socks5://10.0.0.1:1080",
+			},
+			wantErr: false,
+		},
+		{
+			name: "valid http url",
+			rule: Rule{
+				Name: "r4", LocalAddr: "127.0.0.1:8080",
+				RemoteAddr: "1.2.3.4:80", Protocol: "tcp",
+				Proxy: "http://10.0.0.1:8080",
+			},
+			wantErr: false,
+		},
+		{
+			name: "invalid proxy scheme",
+			rule: Rule{
+				Name: "r5", LocalAddr: "127.0.0.1:8080",
+				RemoteAddr: "1.2.3.4:80", Protocol: "tcp",
+				Proxy: "ftp://10.0.0.1:1080",
+			},
+			wantErr: true,
+		},
+		{
+			name: "invalid proxy url - missing host",
+			rule: Rule{
+				Name: "r6", LocalAddr: "127.0.0.1:8080",
+				RemoteAddr: "1.2.3.4:80", Protocol: "tcp",
+				Proxy: "socks5://",
+			},
+			wantErr: true,
+		},
+		{
+			name: "socks5 url with userinfo",
+			rule: Rule{
+				Name: "r7", LocalAddr: "127.0.0.1:8080",
+				RemoteAddr: "1.2.3.4:80", Protocol: "tcp",
+				Proxy: "socks5://user:pass@10.0.0.1:1080",
+			},
+			wantErr: false,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.rule.Validate()
+			if (err != nil) != tt.wantErr {
+				t.Errorf("Validate() error = %v, wantErr = %v", err, tt.wantErr)
+			}
+		})
+	}
+}
