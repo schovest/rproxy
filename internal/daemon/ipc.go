@@ -20,6 +20,7 @@ type IPCMessage struct {
 	Upstream   string `json:"upstream,omitempty"`
 	Protocol   string `json:"protocol,omitempty"`
 	NewName    string `json:"new_name,omitempty"`
+	Proxy      string `json:"proxy,omitempty"`
 }
 
 type IPCResponse struct {
@@ -83,6 +84,7 @@ func (c *IPCClient) AddRule(rule config.Rule) error {
 		RemoteAddr: rule.RemoteAddr,
 		Upstream:   rule.Upstream,
 		Protocol:   rule.Protocol,
+		Proxy:      rule.Proxy,
 	})
 	if err != nil {
 		return err
@@ -102,6 +104,7 @@ func (c *IPCClient) UpdateRule(originalName string, rule config.Rule) error {
 		RemoteAddr: rule.RemoteAddr,
 		Upstream:   rule.Upstream,
 		Protocol:   rule.Protocol,
+		Proxy:      rule.Proxy,
 	})
 	if err != nil {
 		return err
@@ -268,6 +271,7 @@ func (s *IPCServer) handleConn(conn net.Conn) {
 			LocalAddr:  msg.LocalAddr,
 			RemoteAddr: msg.RemoteAddr,
 			Protocol:   msg.Protocol,
+				Proxy:      msg.Proxy,
 			Upstream:   msg.Upstream,
 		}
 		if err := s.daemon.AddRule(rule); err != nil {
@@ -347,6 +351,7 @@ func (s *IPCServer) handleConn(conn net.Conn) {
 			LocalAddr:  msg.LocalAddr,
 			RemoteAddr: msg.RemoteAddr,
 			Protocol:   msg.Protocol,
+				Proxy:      msg.Proxy,
 			Upstream:   msg.Upstream,
 		}
 		if err := s.daemon.UpdateRule(msg.Name, rule); err != nil {
