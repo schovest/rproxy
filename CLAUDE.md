@@ -1,127 +1,441 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+This file is the authoritative reference for AI coding agents (Claude Code, Copilot, etc.) working on rproxy. Read it before writing any code.
 
-## Workflow
+---
 
-**所有项目迭代、新功能开发、bug 修复都必须在 git worktree 中进行，禁止直接在 `main` 分支上修改代码。**
+## 1. Project Identity
 
-开工前调用 `superpowers:using-git-worktrees` skill 创建隔离工作区（优先使用原生 `EnterWorktree` 工具）。这样可以：
-- 保持 `main` 干净，便于随时切换上下文 / 紧急修复
-- 多任务并行不会互相污染
-- 实验性改动失败时可直接丢弃 worktree
+rproxy is a **multi-protocol reverse proxy** supporting TCP, UDP, HTTP, and WebSocket forwarding. It features a plugin chain, real-time stats, a Svelte 5 Web UI, and an optional Wails v3 desktop mode. Configuration is TOML. Current version: v1.3.0.
 
-仅在以下场景可以直接在 `main` 上动手：
-- 修改 `CLAUDE.md`、`README.md`、`CHANGELOG.md` 等纯文档（且改动 trivial）
-- 用户明确指示"在 main 上改"
+**Module path:** `rproxy` (go.mod line 1).
 
-如果发现自己已经在 `main` 上误改了业务代码，先 `git checkout --` 回退，再开 worktree 重做。
+---
 
-## Project Overview
+## 2. Workflow Rules (CRITICAL)
 
-rproxy 是一个多协议反向代理工具，支持 TCP、UDP、HTTP、WebSocket 四种协议的透明代理，带有插件链系统、实时统计、Web UI（Svelte 5）和可选的 Wails v3 桌面模式。配置使用 TOML 格式。当前版本 v1.3.0。
+1. **Always use git worktrees.** Never modify `main` directly. Before any implementation, create a worktree:
+   ```bash
+   EnterWorktree name="feat/<feature-name>"
+   ```
+   This keeps `main` clean for context switching, enables parallel tasks, and allows discarding failed experiments. Exception: trivial doc-only changes to CLAUDE.md, README.md, CHANGELOG.md. If you accidentally modify business code on `main`, `git checkout --` immediately and redo in a worktree.
 
-## Build Commands
+2. **Use superpowers skills.** For new features invoke `superpowers:brainstorming` first, then `superpowers:writing-plans`, then `superpowers:subagent-driven-development`. For bugs, invoke `superpowers:systematic-debugging` before proposing fixes.
+
+3. **TDD.** Write failing tests first, then implementation, then verify. Tests use stdlib `testing` only — no ginkgo, testify, or mocks.
+
+4. **Commit frequently.** One commit per task, descriptive `feat(x):` / `fix(x):` / `test(x):` / `docs:` prefix.
+
+5. **Design docs go in `docs/superpowers/specs/`**, plans in `docs/superpowers/plans/`.
+
+---
+
+## 3. Directory Map
+
+```
+cmd/rproxy/              CLI entry (Cobra)
+  main.go                Root command + add/remove/list/status/update subcommands
+  cli_server.go          run() for server mode (!desktop build tag)
+  cli_desktop.go         run() for desktop mode (desktop build tag)
+  main_server.go         Server-mode main (no Wails import)
+
+internal/
+  config/
+    config.go            Config, ServerConfig, Rule, ProxyConfig, TCPConfig, HTTPConfig, WSConfig
+                         Parse(path), ParseString(content), Rule.Validate()
+    config_test.go
+  daemon/
+    daemon.go            Daemon (core runtime): Start/Shutdown, addRule, AddRule/RemoveRule/
+                         UpdateRule/PauseRule/ResumeRule, ListRules, ExportConfig, saveConfig,
+                         SetProxyConfig, Cfg()
+    ipc.go               IPCMessage, IPCResponse, IPCClient (CLI→daemon), IPCServer (daemon listener)
+  proxy/
+    dialer.go            ProxyDialer interface, NewProxyDialer, ResolveProxyDialer, dialContext
+    dialer_socks5.go     SOCKS5 dialer (golang.org/x/net/proxy)
+    dialer_http.go       HTTP CONNECT dialer + bufferedConn
+    dialer_test.go       Resolver / factory unit tests
+    dialer_http_test.go  HTTP CONNECT integration test (echo through proxy)
+    tcp.go               TCPProxy struct + Serve / handleConn / Close
+    udp.go               UDPProxy struct + Serve / handlePacket / Close
+    http.go              HTTPProxy struct + Serve (httputil.ReverseProxy) / Close
+    ws.go                WSProxy struct + Serve (nhooyr.io/websocket) / Close
+    keepalive.go         keepAliveListener wrapper + defaultKeepAliveIdle const
+    stats.go             ProxyStats (atomic) + ProxyStatsSnapshot + copyCount helper
+    *_test.go            Per-protocol tests (real network listeners)
+  plugin/
+    plugin.go            Plugin interface (OnConnect/OnData/OnClose) + Chain
+  logger/
+    logger.go            Level, Logger (RingBuffer + io.Writer), Default singleton
+                         Infof/Warnf/Errorf/Debugf, SysInfof/SysWarnf/SysErrorf/SysDebugf
+  ui/
+    app.go               App struct, startAPIServer, go:embed frontend/dist
+    app_server.go        Server-mode entry (no Wails)
+    app_desktop.go       Desktop-mode entry (Wails + file log)
+    bindings.go          RuleService, StatsService, LogService, SystemService + ProxyConfigDTO
+    webserver.go         WebServer: HTTP mux (explicit routes per API method),
+                         wrapToPOST, handleCallBinding, dispatch*Service, WebSocket handler
+    events.go            Event constants (EventRulesChanged, EventLogEntry, etc.)
+    frontend/dist/       Built Svelte assets (gitignored, regenerated by make build-frontend)
+
+frontend/
+  src/
+    App.svelte           Root layout + router
+    lib/
+      api.ts             callBinding (HTTP→Go bindings), onEvent (WebSocket), RuleDTO type
+      stores/            Svelte stores: rules.ts, stats.ts, logs.ts, settings.ts
+      theme.ts           Dark/light theme toggle
+    components/
+      RuleModal.svelte   Add/edit rule modal form
+      Sidebar.svelte     Navigation sidebar
+      StatsCard.svelte   Dashboard stat cards
+      LogEntry.svelte    Single log line
+      ThemeToggle.svelte Theme switch button
+    routes/
+      MonitorPage.svelte Dashboard / monitor
+      RulesPage.svelte   Rule table + filters
+      LogsPage.svelte    Live log viewer
+      SettingsPage.svelte System settings + global proxy config
+  package.json
+  vite.config.ts
+
+config.example.toml      Annotated example config
+Makefile                 Build, test, cross-compile targets
+CHANGELOG.md             Keep a Changelog format
+```
+
+Layer dependency: `cmd → config/daemon/ui → proxy → plugin`. `logger` has no internal deps. `ui` depends on `daemon` and `logger`.
+
+---
+
+## 4. Build & Test Commands
 
 ```bash
-make build              # 构建当前平台的 server + desktop 二进制
-make build-server       # 仅构建 server 二进制 (默认 build tag)
-make build-desktop      # 仅构建 desktop 二进制 (Wails 模式)
-make build-frontend     # 构建 Svelte 前端并复制到 embed 位置
-make run-web            # 构建并启动 web UI (0.0.0.0:9528)
-make test               # 运行所有测试 (go test -count=1 ./...)
-make test-race          # 带竞态检测运行测试（见下方"已知问题"）
-make vet                # go vet ./...
-make clean              # 清理 build/ 目录
+# Essentials
+make build                # server + desktop for host OS
+make build-server         # server only (tag: server, no Wails dependency)
+make build-desktop        # desktop only (tag: desktop, requires webkitgtk/macOS SDK)
+make build-frontend       # npm build + copy to internal/ui/frontend/dist/
+make test                 # go test -count=1 ./...
+make test-race            # go test -race -count=1 ./...
+make vet                  # go vet ./...
+make clean                # rm -rf build/ frontend/dist internal/ui/frontend/dist
+
+# Cross-compile
+make allarch              # linux + windows + darwin (server + desktop, all ARCH)
+make linux                # linux-server + linux-desktop (amd64 + arm64)
+make windows              # windows-server + windows-desktop (amd64 + arm64)
+make darwin               # darwin-server + darwin-desktop (amd64 + arm64)
+
+# Manual / granular
+go build -o rproxy ./cmd/rproxy/                           # simple server build
+go build -tags "desktop" -o rproxy-desktop ./cmd/rproxy/   # desktop build
+go test -count=1 -run TestTCPProxy ./internal/proxy/       # single test
+go test -race -count=1 ./internal/config/                  # race detector on one pkg
+go test -count=1 ./internal/config/ ./internal/proxy/ ...  # core pkgs only (skip embed)
+
+# Frontend development
+cd frontend && npm run dev      # Vite dev server on :5173
+cd frontend && npm run build    # production build
+npx svelte-check                # type check
 ```
 
-手动构建：`go build -o rproxy ./cmd/rproxy/` 或 `go build -tags "desktop" -o rproxy-desktop ./cmd/rproxy/`
+**LDFLAGS:** Version injected via `-X main.version=$(git describe --tags --dirty)`. Tagging (`git tag -a vX.Y.Z`) + `make build` auto-bakes the version.
 
-版本通过 ldflags 注入：`-X main.version=$(VERSION) -X main.commit=$(COMMIT)`。`VERSION` 默认取自 `git describe --tags --dirty`，所以打 tag (`git tag -a vX.Y.Z`) 即可发布新版本。
+**Frontend rebuild note:** If `internal/ui/frontend/dist/index.html` exists, Makefile skips npm build. Run `rm -rf internal/ui/frontend/dist` to force rebuild. After frontend changes, always `make build-frontend` before `make build-server`.
 
-## Running Tests
+**Desktop cross-compilation notes:**
+- `linux-arm64-desktop` requires `gcc-aarch64-linux-gnu` (SKIPs gracefully if absent)
+- `darwin-*-desktop` requires osxcross (`o64-clang`/`oa64-clang`) on Linux hosts (SKIPs gracefully if absent)
+- `windows-*-desktop` uses `CGO_ENABLED=0` (pure Go, cross-compiles everywhere)
 
-```bash
-make test                                          # 全部测试
-go test -count=1 -run TestTCPProxy ./internal/proxy/  # 单个测试
-go test -race -count=1 ./internal/config/             # 单个包 + 竞态检测
+---
+
+## 5. Configuration Reference
+
+### Full TOML Schema
+
+```toml
+[server]
+control_addr = "127.0.0.1:9527"   # daemon IPC listener
+pid_file = "/tmp/rproxy.pid"      # PID file path
+
+[tcp]
+keepalive = true                  # enable TCP keep-alive on listener + upstream
+
+[http]
+keepalive = true                  # enable keep-alive for HTTP reverse proxy
+
+[ws]
+keepalive = true                  # enable keep-alive for WebSocket connections
+
+[proxy]                           # global upstream forward proxy (optional)
+type = "socks5"                   # socks5 | http (HTTP CONNECT)
+address = "127.0.0.1:1080"        # proxy server host:port
+username = ""                     # optional auth
+password = ""                     # optional auth
+
+[[rules]]
+name = "my-rule"                  # unique name (required)
+local_addr = "0.0.0.0:8080"       # listen address (required)
+remote_addr = "10.0.0.1:80"       # L4 target (tcp/udp) — mutually exclusive with upstream
+upstream = "https://example.com"  # L7 target (http/ws)  — mutually exclusive with remote_addr
+protocol = "tcp"                  # tcp | udp | http | ws (required)
+enabled = true                    # defaults to true if omitted
+proxy = ""                        # "" = inherit global, "direct" = bypass, "socks5://host:port" = custom
+plugins = []                      # plugin names from daemon registry
 ```
 
-测试全部使用标准 `testing` 包，无第三方测试框架。测试在相同 package 内，使用真实网络监听（`127.0.0.1:0` 随机端口），不使用 mock。用 `t.TempDir()` 处理临时文件，`context.WithCancel` 管理生命周期。
+### Key Validation Rules
 
-## Architecture
+| Field | Constraint |
+|-------|-----------|
+| `name` | required, must be unique |
+| `local_addr` | required, `host:port` format |
+| `remote_addr` | required for tcp/udp, forbidden for http/ws |
+| `upstream` | required for http/ws, forbidden for tcp/udp |
+| `protocol` | one of: `tcp`, `udp`, `http`, `ws` |
+| `proxy` (rule) | empty / `"direct"` / valid URL with scheme `socks5` or `http` |
+| `proxy.type` (global) | `socks5` or `http` |
+| `proxy.address` (global) | `host:port`, required when type is set |
+
+`Rule.Enabled` uses `*bool` to distinguish absent (defaults to true) from explicit false. `mode` field is deprecated and ignored.
+
+---
+
+## 6. Architecture Deep Dive
+
+### Layer Dependency
 
 ```
-cmd/rproxy/          Cobra CLI 入口，main.go 定义所有子命令；run() 入口在
-                     cli_server.go (!desktop) / cli_desktop.go (desktop) 二选一
-  ├── !desktop       → main_server.go: 纯 CLI 模式，子命令 run/add/remove/list/status/ui/update
-  └── desktop        → main.go 自带 cobra root + cli_desktop.go: Wails 桌面窗口模式
-
-internal/config/     TOML 配置解析与校验，Rule.Enabled 用 *bool 区分缺省(true)与显式 false
-internal/daemon/     核心：Daemon 管理 map[string]*RuleInfo，IPC JSON-line TCP 协议
-internal/proxy/      四种代理引擎 (TCP/UDP/HTTP/WS) + 原子统计计数器
-internal/plugin/     Plugin 接口 + Chain 责任链模式
-internal/logger/     全局单例 Default，RingBuffer (1000 条) + pub/sub，可 SetOutput 重定向到文件
-internal/ui/         Web UI：app.go (公共) + app_server.go (!desktop) / app_desktop.go (desktop)
-                     WebServer 暴露 /api/* (Bindings) 和 /ws (WebSocket 实时事件)
-                     Bindings: RuleService / StatsService / LogService / SystemService
-frontend/            Svelte 5 + Vite + Tailwind 4，构建产物 embed 到 Go 二进制
-                     api.ts 提供 callBinding (HTTP fallback) 和 onEvent (WebSocket 订阅)
+cmd → config → daemon → proxy → plugin
+                    ↓
+                  ui (also depends on daemon + logger)
+                    ↓
+               logger (no internal deps)
 ```
 
-依赖方向：`cmd → config/daemon/ui → proxy → plugin`，`logger` 无内部依赖。`ui` 同时依赖 `daemon` 和 `logger`。
+### Proxy Interface
 
-## Key Design Patterns
+Every protocol proxy is a plain struct with exported fields (no constructor). Must satisfy:
 
-- **Build tags**: `desktop` / `!desktop` 条件编译，选择 Wails 桌面窗口或纯 HTTP server
-- **Proxy 接口**: 各协议代理导出字段（无构造函数），实现 `Serve(ctx, listener) / Close() / ConnCount() / Stats()` 方法集
-- **Plugin 链**: `Plugin` 接口 `OnConnect/OnData/OnClose`，`Chain` 顺序迭代所有插件
-- **IPC 协议**: JSON-line over TCP，`IPCServer` 接收命令分发到 Daemon，`IPCClient` 提供类型化方法
-- **配置持久化**: `Daemon.saveConfig()` 原子写入（tmp + rename）
-- **统计**: `ProxyStats` 使用 `atomic.Int64`，`ProxyStatsSnapshot` 为线程安全值类型
-- **并发**: `sync.RWMutex` 保护 map，`sync.WaitGroup` 跟踪 goroutine，`context.Context` 取消传播
+```go
+Serve(ctx context.Context, listener net.Listener) error  // or *net.UDPConn for UDP
+Close() error
+ConnCount() int64
+Stats() ProxyStatsSnapshot
+```
 
-## Logging
+Proxies are created in `Daemon.addRule()` via struct literals. The daemon passes config-derived values (KeepAlive, Dialer) directly into the fields.
 
-**所有业务代码必须使用 `internal/logger`，不要直接用 stdlib `log` 或 `fmt.Printf`。** 唯一例外：`internal/ui/app.go:43` 的 `log.Fatal(err)`（go:embed 初始化错误，发生在 logger 系统就绪前），以及 `cmd/rproxy/main.go` 中 list/status 子命令面向用户的表格输出。
+### ProxyDialer (Upstream Forward Proxy)
 
-API：
-- 规则相关：`logger.Infof/Warnf/Errorf/Debugf(rule.Name, format, args...)` — rule 字段是结构化的
-- 系统级：`logger.SysInfof/SysWarnf/SysErrorf/SysDebugf(format, args...)` — rule 字段固定 `"system"`
-- 级别原则：Info=lifecycle (启动/停止/规则添加)；Warn=per-request/per-connection 错误 (dial 失败、copy error)；Error=系统级失败 (config save 失败、PANIC)
+```go
+type ProxyDialer interface {
+    Dial(network, addr string) (net.Conn, error)
+}
+```
 
-输出路径：
-- `logger.Default.out` 默认是 `os.Stdout`
-- Desktop 模式：`internal/ui/app_desktop.go` 的 `initFileLog` 调用 `logger.Default.SetOutput(MultiWriter(stdout, rproxy.log))`，所有日志同时进控制台、`~/.cache/rproxy/rproxy.log` (Windows 为 `%APPDATA%/rproxy/rproxy.log`) 和 ring buffer
-- Server 模式：不创建日志文件，由 systemd/docker 接管 stdout
-- Web UI：所有日志进入 1000 条 ring buffer，前端通过 `/ws` WebSocket 订阅 `log:entry` 事件实时拉取
+Implementations: `directDialer` (std `net.Dial`), `socks5Dialer` (golang.org/x/net/proxy), `httpConnectDialer` (custom CONNECT handshake).
 
-## Frontend
+Resolution: `ResolveProxyDialer(global ProxyConfig, ruleProxy string) → (ProxyDialer, error)`:
+- `ruleProxy == ""` && global enabled → dialer from global
+- `ruleProxy == ""` && global disabled → nil (direct)
+- `ruleProxy == "direct"` → nil (direct)
+- otherwise → parse URL, create dialer
 
-Svelte 5 应用在 `frontend/`，Vite 构建。产物复制到 `internal/ui/frontend/dist/`，通过 `//go:embed` 嵌入 Go 二进制。桌面模式与 Web 模式都通过 `127.0.0.1:9529/ws` 的 WebSocket 接收实时事件（不使用 Wails event API）。
+UDP is excluded from proxy support (SOCKS5 UDP ASSOCIATE too complex for the use case).
 
-`frontend/src/lib/api.ts` 提供：
-- `callBinding(service, method, ...args)` — HTTP POST 到 `/api/<service>/<method>`
-- `onEvent(name, handler) → cleanup` — 模块级 WebSocket 单例订阅，指数退避自动重连 (1s → 30s 上限)
+### Plugin System
 
-修改前端后需 `make build-frontend` 再 `make build`（或 `make build-server`）。如果 `internal/ui/frontend/dist/` 已有旧产物，Makefile 会跳过重建——必要时先 `rm -rf internal/ui/frontend/dist`。
+```go
+type Plugin interface {
+    Name() string
+    OnConnect(local, remote net.Addr) error
+    OnData(direction string, data []byte) ([]byte, error)
+    OnClose(local, remote net.Addr, err error)
+}
+```
 
-## Config
+`Chain` wraps `[]Plugin` and iterates sequentially. Plugins are registered on the daemon by name and resolved per-rule via `buildPluginChain()`.
 
-TOML 格式，示例见 `config.example.toml`。Rule 的 `remote_addr` 与 `upstream` 互斥（L7 协议用 upstream URL，L4 用 remote_addr）。Protocol 必须是 `tcp|udp|http|ws`。`mode` 字段已弃用。CLI `--control` 可覆盖 `server.control_addr`。
+### Stats
 
-## Error Handling
+`ProxyStats` uses `sync/atomic.Int64` fields. `ProxyStatsSnapshot` is a plain value type (safe to copy). Stats are collected during `copyCount` (io.Copy wrapper) and surfaced via `ProxyStatsSnapshot` through IPC/API.
 
-使用 `fmt.Errorf("context: %w", err)` 风格，冒号分隔的上下文链。
+### Daemon Lifecycle
 
-## Known Issues
+1. `New(cfg)` — creates daemon with parsed config
+2. `Start()` — iterates rules; enabled rules get listeners + proxy goroutines; disabled get noopProxy
+3. `addRule(rule, preserveOrder)` — creates listener, builds proxy struct, resolves dialer, launches goroutine
+4. `Shutdown()` — cancels context, closes all proxies
+5. `saveConfig()` — `ExportConfig()` → atomic write (tmp + rename)
 
-- **TestUpdateRule 在 `-race` 下失败**：`TCPProxy.Serve` 读 `p.listener` 与 `Close` 写 `p.listener` 存在竞态（`internal/proxy/tcp.go`）。不影响实际运行，`make test`（不带 `-race`）正常通过。修复需在 TCPProxy 上加 mutex 保护 `listener` 字段。
+### IPC Protocol
 
-## Release Process
+JSON-line over TCP. `IPCServer` listens on `control_addr`, one JSON message per connection, one JSON response. `IPCClient` wraps the TCP connection with typed methods (`AddRule`, `ListRules`, etc.).
 
-1. 在 `CHANGELOG.md` 顶部新增版本条目（遵循 Keep a Changelog 格式）
-2. 更新本文件 `Project Overview` 中的版本号
-3. 提交：`git commit -m "docs: bump version to vX.Y.Z"`
-4. 打 annotated tag：`git tag -a vX.Y.Z -m "vX.Y.Z — 简述"`
-5. 构建：`make build-server` / `make build-desktop`（ldflags 自动从 git tag 取版本）
+Message types: `ping`, `add`, `remove`, `list`, `status`, `pause`, `resume`, `stats`, `update`.
+
+### Web UI Architecture
+
+Two modes, same Svelte app:
+
+| Mode | Build Tag | Server | Window |
+|------|-----------|--------|--------|
+| Server | `!desktop` (default) | `http.ListenAndServe` on `:9528` | Browser |
+| Desktop | `desktop` | Same HTTP server | Wails v3 native window → embedded browser |
+
+Both modes: API served at `/api/*`, WebSocket at `/ws`, frontend at `/`. The frontend uses `callBinding` which tries Wails bindings first, falls back to HTTP POST.
+
+**API Protocol:** POST `/api/{Service}/{Method}`, body = JSON array of positional args, response = `{"result": <value>}` on success or `{"error": "<message>"}` on failure.
+
+**CRITICAL — Adding a new API method requires all of:**
+1. Go method on the service struct (`internal/ui/bindings.go`)
+2. Dispatch case in the appropriate `dispatch*Service` function (`internal/ui/webserver.go`)
+3. Explicit route registration via `mux.HandleFunc` in `Handler()` (`internal/ui/webserver.go`)
+4. Frontend method in `api.ts` (`api.<service>.<method>`)
+
+Missing step 3 is the most common bug — the method compiles but requests return HTML error pages.
+
+---
+
+## 7. Adding a New Feature — Checklist
+
+1. **Config layer** (`internal/config/config.go`): Add struct + fields + validation + default in `Parse`/`ParseString`
+2. **Daemon layer** (`internal/daemon/daemon.go`): Wire into `addRule`, update `ExportConfig`, add to `RuleDTO` if rule-scoped
+3. **IPC layer** (`internal/daemon/ipc.go`): Add to `IPCMessage` if CLI needs it, update `IPCClient` methods
+4. **UI bindings** (`internal/ui/bindings.go`): Expose via service methods, add DTO types
+5. **WebServer routes** (`internal/ui/webserver.go`): Add dispatch case AND register route in `Handler()`
+6. **Frontend API** (`frontend/src/lib/api.ts`): Add to `RuleDTO`, add `api.*` method
+7. **Frontend stores** (`frontend/src/lib/stores/`): Wire new API methods
+8. **Frontend UI** (`frontend/src/routes/`, `components/`): Add form fields, display columns
+9. **CLI** (`cmd/rproxy/main.go`): Add flags, wire into IPC calls
+10. **Config example** (`config.example.toml`): Add annotated example
+11. **Tests**: config parsing, daemon behavior, proxy integration
+12. **Docs**: Update CHANGELOG.md, bump version
+
+---
+
+## 8. Logging Rules
+
+**All business code must use `internal/logger`. Never use stdlib `log` or `fmt.Printf` for operational logging.**
+
+- **Rule-scoped:** `logger.Infof/Warnf/Errorf/Debugf(ruleName, format, args...)` — rule field is structured
+- **System-scoped:** `logger.SysInfof/SysWarnf/SysErrorf/SysDebugf(format, args...)` — rule field fixed to `"system"`
+- **Level semantics:** Info = lifecycle events (start/stop/add rule). Warn = per-connection errors (dial fail, copy error). Error = system failures (config save fail, PANIC).
+
+**Exceptions:** `internal/ui/app.go:43` `log.Fatal(err)` for embed errors before logger init; `cmd/rproxy/main.go` list/status table output to user.
+
+**Output destinations:**
+- Server mode: stdout (systemd/docker capture)
+- Desktop mode: stdout + `~/.cache/rproxy/rproxy.log` (Windows: `%APPDATA%/rproxy/rproxy.log`) + ring buffer
+- Ring buffer: 1000 entries, frontend subscribes via `/ws` WebSocket `log:entry` event
+
+---
+
+## 9. Frontend Deep Dive
+
+### Tech Stack
+Svelte 5 (runes mode: `$state`, `$derived`, `$effect`, `$props`), Vite 8, Tailwind CSS 4.
+
+Build output at `frontend/dist/`, copied to `internal/ui/frontend/dist/` and embedded into Go binary via `//go:embed all:frontend/dist`.
+
+### State Management
+Plain Svelte stores (`writable` from `svelte/store`). Each store module exports a singleton:
+
+| Store | File | Key methods |
+|-------|------|------------|
+| `rulesStore` | `stores/rules.ts` | `fetch()`, `add()`, `edit()`, `remove()`, `pause()`, `resume()` |
+| `logsStore` | `stores/logs.ts` | `add(entry)`, auto-prunes to 500 |
+| `statsStore` | `stores/stats.ts` | `fetch()`, `update(data)` |
+| `settingsStore` | `stores/settings.ts` | `setTheme(theme)`, persists to localStorage |
+
+### API Layer
+
+`callBinding(service, method, ...args)` — POST to `/api/{Service}/{Method}` with JSON array body. Returns `data.result` from `{"result": <value>}` response.
+
+`onEvent(name, handler) → cleanup` — module-level WebSocket singleton. Auto-reconnects with exponential backoff (1s → 30s max).
+
+The `isDesktop` flag auto-detects Wails vs browser mode. In Wails mode, dynamically imports binding JS; falls back to HTTP.
+
+### Adding a Page
+1. Create `src/routes/NewPage.svelte`
+2. Add to `App.svelte` routing logic
+3. If needed, add to `Sidebar.svelte` navigation
+
+### CSS Variables
+```
+var(--bg)          page background
+var(--card-bg)     card/section background
+var(--text)        primary text
+var(--text-muted)  secondary text
+var(--border)      borders
+var(--accent)      primary action color
+var(--error)       error/danger red
+var(--success)     success green
+var(--warning)     warning yellow
+var(--hover-bg)    hover state background
+```
+
+---
+
+## 10. Testing Patterns
+
+Tests live in the same package (`package proxy`, not `package proxy_test`). Use real network listeners on `127.0.0.1:0` for random free ports. Use `t.TempDir()` for temp files, `context.WithCancel` for lifecycle.
+
+```go
+func TestNewFeature(t *testing.T) {
+    // 1. Start upstream echo server
+    upstream, _ := net.Listen("tcp", "127.0.0.1:0")
+    defer upstream.Close()
+    go func() { /* accept + echo */ }()
+
+    // 2. Start rproxy listener
+    local, _ := net.Listen("tcp", "127.0.0.1:0")
+    defer local.Close()
+
+    // 3. Create proxy, serve
+    ctx, cancel := context.WithCancel(context.Background())
+    defer cancel()
+    p := &TCPProxy{Name: "test", LocalAddr: local.Addr().String(), RemoteAddr: upstream.Addr().String()}
+    go p.Serve(ctx, local)
+
+    // 4. Connect client, send data, verify
+    conn, _ := net.Dial("tcp", local.Addr().String())
+    defer conn.Close()
+    // ...
+}
+```
+
+Config tests use `ParseString()` for inline TOML or `t.TempDir()` + `os.WriteFile` + `Parse()`.
+
+**Note:** `go test ./...` may fail on `cmd/rproxy` and `internal/ui` due to go:embed requiring `frontend/dist`. Use `make build-frontend` first, or run core packages only: `go test ./internal/config/ ./internal/proxy/ ...`.
+
+---
+
+## 11. Common Pitfalls
+
+1. **New API method without route registration** — the most common bug. Always add `mux.HandleFunc` in `Handler()` for every new method (see §6, API Protocol section).
+2. **Forgetting `build-frontend`** — after frontend changes, run `make build-frontend` before `make build-server`, or the binary embeds stale JS.
+3. **Edit tool whitespace issues** — Go files use tabs. The Edit tool may convert tabs to spaces in `old_string`. For tab-indented Go code, prefer `sed` or `python3 -c` for surgical edits.
+4. **`ExportConfig` must stay in sync** — when adding config fields, update both the TOML parse path and the `ExportConfig` serialization.
+5. **`RuleDTO` must mirror Rule changes** — client-facing DTO must include any new user-visible fields.
+6. **UDP proxy exclusion** — UDP does not use ProxyDialer (SOCKS5 UDP ASSOCIATE is out of scope). Proxy config on UDP rules is silently ignored at runtime.
+
+---
+
+## 12. Known Issues
+
+- **`TestUpdateRule` fails under `-race`:** `TCPProxy.Serve` reads `p.listener` while `Close` writes it. Race exists since v1.0.1. Use `make test` (no `-race`) for now. Fix: add mutex guarding `listener` field in `TCPProxy`.
+- **`nhooyr.io/websocket` is deprecated** — the library moved to `github.com/coder/websocket`. All WS code currently uses the deprecated import. Migration is tracked separately.
+
+---
+
+## 13. Release Process
+
+1. Add version entry to `CHANGELOG.md` (Keep a Changelog format)
+2. Update version in `§1 Project Identity` of this file
+3. `git commit -m "docs: bump version to vX.Y.Z"`
+4. `git tag -a vX.Y.Z -m "vX.Y.Z — summary"`
+5. `make build-server && make build-desktop` (ldflags auto-read git tag)
+6. Distribute binaries from `build/`
