@@ -10,7 +10,7 @@
 //   Response: { "result": <值> } 成功，{ "error": "<消息>" } 失败
 //
 // 示例 —— 添加规则：
-//   callBinding('RuleService', 'AddRule', name, localAddr, remoteAddr, upstream, protocol)
+//   callBinding('RuleService', 'AddRule', name, localAddr, remoteAddr, upstream, protocol, proxy)
 //   → POST /api/RuleService/AddRule
 //     Body: ["ssh-proxy","0.0.0.0:2222","192.168.1.100:22","","tcp"]
 //     Response: {}  (成功)
@@ -33,12 +33,20 @@ export interface RuleDTO {
   remote_addr?: string;
   upstream?: string;
   protocol: string;
+  proxy?: string;
   enabled?: boolean;
   active: boolean;
   conn_count: number;
   bytes_in: number;
   bytes_out: number;
   conn_total: number;
+}
+
+export interface ProxyConfigDTO {
+  type: string;
+  address: string;
+  username: string;
+  password: string;
 }
 
 export interface StatsSnapshot {
@@ -173,13 +181,13 @@ async function callBinding(service: string, method: string, ...args: any[]): Pro
 export const api = {
   rules: {
     list: (): Promise<RuleDTO[]> => callBinding('RuleService', 'ListRules'),
-    add: (name: string, localAddr: string, remoteAddr: string, upstream: string, protocol: string) =>
-      callBinding('RuleService', 'AddRule', name, localAddr, remoteAddr, upstream, protocol),
+    add: (name: string, localAddr: string, remoteAddr: string, upstream: string, protocol: string, proxy: string) =>
+      callBinding('RuleService', 'AddRule', name, localAddr, remoteAddr, upstream, protocol, proxy),
     remove: (name: string) => callBinding('RuleService', 'RemoveRule', name),
     pause: (name: string) => callBinding('RuleService', 'PauseRule', name),
     resume: (name: string) => callBinding('RuleService', 'ResumeRule', name),
-    update: (originalName: string, name: string, localAddr: string, remoteAddr: string, upstream: string, protocol: string) =>
-      callBinding('RuleService', 'UpdateRule', originalName, name, localAddr, remoteAddr, upstream, protocol),
+    update: (originalName: string, name: string, localAddr: string, remoteAddr: string, upstream: string, protocol: string, proxy: string) =>
+      callBinding('RuleService', 'UpdateRule', originalName, name, localAddr, remoteAddr, upstream, protocol, proxy),
   },
   stats: {
     get: (): Promise<StatsSnapshot> => callBinding('StatsService', 'GetStats'),
@@ -192,5 +200,8 @@ export const api = {
     shutdown: () => callBinding('SystemService', 'Shutdown'),
     exportConfig: (): Promise<string> => callBinding('SystemService', 'ExportConfig'),
     importConfig: (toml: string) => callBinding('SystemService', 'ImportConfig', toml),
+    getProxyConfig: (): Promise<ProxyConfigDTO> => callBinding('SystemService', 'GetProxyConfig'),
+    setProxyConfig: (type_: string, address: string, username: string, password: string) =>
+      callBinding('SystemService', 'SetProxyConfig', type_, address, username, password),
   },
 };

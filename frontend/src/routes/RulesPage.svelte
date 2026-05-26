@@ -58,6 +58,7 @@
         <th>远程地址</th>
         <th>连接</th>
         <th>流量</th>
+	        <th>代理</th>
         <th>状态</th>
         <th>操作</th>
       </tr>
@@ -71,6 +72,7 @@
           <td class="mono">{rule.remote_addr || rule.upstream}</td>
           <td>{rule.conn_count}</td>
           <td>{formatBytes(rule.bytes_in + rule.bytes_out)}</td>
+          <td>{rule.proxy === "direct" ? "直连" : rule.proxy || "—"}</td>
           <td>
             {#if rule.active}
               <span class="status-badge status-active">● 运行中</span>

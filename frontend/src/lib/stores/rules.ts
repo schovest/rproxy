@@ -13,8 +13,8 @@ function createRulesStore() {
     }
   }
 
-  async function add(name: string, localAddr: string, remoteAddr: string, upstream: string, protocol: string) {
-    await api.rules.add(name, localAddr, remoteAddr, upstream, protocol);
+  async function add(name: string, localAddr: string, remoteAddr: string, upstream: string, protocol: string, proxy: string) {
+    await api.rules.add(name, localAddr, remoteAddr, upstream, protocol, proxy);
     await fetch();
   }
 
@@ -33,8 +33,8 @@ function createRulesStore() {
     await fetch();
   }
 
-  async function edit(originalName: string, name: string, localAddr: string, remoteAddr: string, upstream: string, protocol: string) {
-    await api.rules.update(originalName, name, localAddr, remoteAddr, upstream, protocol);
+  async function edit(originalName: string, name: string, localAddr: string, remoteAddr: string, upstream: string, protocol: string, proxy: string) {
+    await api.rules.update(originalName, name, localAddr, remoteAddr, upstream, protocol, proxy);
     await fetch();
   }
 
