@@ -14,6 +14,10 @@ export default defineConfig({
     outDir: 'dist',
   },
   server: {
+    proxy: {
+      "/api": "http://127.0.0.1:9528",
+      "/ws": "ws://127.0.0.1:9528",
+    },
     port: 5173,
   },
 });

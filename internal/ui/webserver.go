@@ -214,18 +214,18 @@ func (ws *WebServer) dispatchSystemService(method string, args []interface{}) (i
 			return nil, nil
 		}
 		return nil, ws.sysSvc.ImportConfig(strArg(args, 0))
-		case "GetProxyConfig":
-			return ws.sysSvc.GetProxyConfig(), nil
-		case "SetProxyConfig":
-			if len(args) < 2 {
-				return nil, nil
-			}
-			return nil, ws.sysSvc.SetProxyConfig(ProxyConfigDTO{
-				Type:     strArg(args, 0),
-				Address:  strArg(args, 1),
-				Username: strArg(args, 2),
-				Password: strArg(args, 3),
-			})
+	case "GetProxyConfig":
+		return ws.sysSvc.GetProxyConfig(), nil
+	case "SetProxyConfig":
+		if len(args) < 2 {
+			return nil, nil
+		}
+		return nil, ws.sysSvc.SetProxyConfig(ProxyConfigDTO{
+			Type:     strArg(args, 0),
+			Address:  strArg(args, 1),
+			Username: strArg(args, 2),
+			Password: strArg(args, 3),
+		})
 	}
 	return nil, nil
 }
