@@ -79,6 +79,8 @@ func (ws *WebServer) Handler() http.Handler {
 	mux.HandleFunc("/api/SystemService/Shutdown", ws.wrapToPOST(ws.handleCallBinding))
 	mux.HandleFunc("/api/SystemService/ExportConfig", ws.wrapToPOST(ws.handleCallBinding))
 	mux.HandleFunc("/api/SystemService/ImportConfig", ws.wrapToPOST(ws.handleCallBinding))
+	mux.HandleFunc("/api/SystemService/GetProxyConfig", ws.wrapToPOST(ws.handleCallBinding))
+	mux.HandleFunc("/api/SystemService/SetProxyConfig", ws.wrapToPOST(ws.handleCallBinding))
 
 	// WebSocket
 	mux.HandleFunc("/ws", ws.handleWebSocket)
