@@ -79,6 +79,8 @@ func (ws *WebServer) Handler() http.Handler {
 	mux.HandleFunc("/api/SystemService/Shutdown", ws.wrapToPOST(ws.handleCallBinding))
 	mux.HandleFunc("/api/SystemService/ExportConfig", ws.wrapToPOST(ws.handleCallBinding))
 	mux.HandleFunc("/api/SystemService/ImportConfig", ws.wrapToPOST(ws.handleCallBinding))
+	mux.HandleFunc("/api/SystemService/GetProxyConfig", ws.wrapToPOST(ws.handleCallBinding))
+	mux.HandleFunc("/api/SystemService/SetProxyConfig", ws.wrapToPOST(ws.handleCallBinding))
 
 	// WebSocket
 	mux.HandleFunc("/ws", ws.handleWebSocket)
@@ -158,7 +160,7 @@ func (ws *WebServer) dispatchRuleService(method string, args []interface{}) (int
 		if len(args) < 5 {
 			return nil, nil
 		}
-		err := ws.ruleSvc.AddRule(strArg(args, 0), strArg(args, 1), strArg(args, 2), strArg(args, 3), strArg(args, 4))
+		err := ws.ruleSvc.AddRule(strArg(args, 0), strArg(args, 1), strArg(args, 2), strArg(args, 3), strArg(args, 4), strArg(args, 5))
 		return nil, err
 	case "RemoveRule":
 		if len(args) < 1 {
@@ -179,7 +181,7 @@ func (ws *WebServer) dispatchRuleService(method string, args []interface{}) (int
 		if len(args) < 6 {
 			return nil, nil
 		}
-		return nil, ws.ruleSvc.UpdateRule(strArg(args, 0), strArg(args, 1), strArg(args, 2), strArg(args, 3), strArg(args, 4), strArg(args, 5))
+		return nil, ws.ruleSvc.UpdateRule(strArg(args, 0), strArg(args, 1), strArg(args, 2), strArg(args, 3), strArg(args, 4), strArg(args, 5), strArg(args, 6))
 	}
 	return nil, nil
 }
@@ -214,6 +216,18 @@ func (ws *WebServer) dispatchSystemService(method string, args []interface{}) (i
 			return nil, nil
 		}
 		return nil, ws.sysSvc.ImportConfig(strArg(args, 0))
+	case "GetProxyConfig":
+		return ws.sysSvc.GetProxyConfig(), nil
+	case "SetProxyConfig":
+		if len(args) < 2 {
+			return nil, nil
+		}
+		return nil, ws.sysSvc.SetProxyConfig(ProxyConfigDTO{
+			Type:     strArg(args, 0),
+			Address:  strArg(args, 1),
+			Username: strArg(args, 2),
+			Password: strArg(args, 3),
+		})
 	}
 	return nil, nil
 }

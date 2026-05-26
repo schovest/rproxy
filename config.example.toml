@@ -9,12 +9,19 @@ keepalive = true
 [ws]
 keepalive = true
 
+# [proxy]
+# type     = "socks5"          # socks5 | http (HTTP CONNECT)
+# address  = "127.0.0.1:1080" # host:port of the proxy server
+# username = ""                # optional
+# password = ""                # optional
+
 
 [[rules]]
 name = "tcp"
 local_addr = "0.0.0.0:44444"
 remote_addr = "119.29.29.29:80"
 protocol = "tcp"
+# proxy = ""        # empty = inherit global, "direct" = bypass, "socks5://host:port" = custom
 enabled = false
 
 [[rules]]

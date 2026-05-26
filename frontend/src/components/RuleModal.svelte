@@ -10,6 +10,8 @@
   let localAddr = $state(editRule?.local_addr ?? '');
   let remoteAddr = $state(editRule?.remote_addr ?? '');
   let upstream = $state(editRule?.upstream ?? '');
+  let proxyMode = $state(editRule?.proxy === 'direct' ? 'direct' : editRule?.proxy ? 'custom' : 'inherit');
+  let proxyUrl = $state(editRule?.proxy && editRule.proxy !== 'direct' ? editRule.proxy : '');
   let error = $state('');
   let submitting = $state(false);
 
@@ -23,6 +25,12 @@
     }
   });
 
+  function getProxy(): string {
+    if (proxyMode === 'direct') return 'direct';
+    if (proxyMode === 'custom' && proxyUrl) return proxyUrl;
+    return '';
+  }
+
   async function handleSubmit(e: Event) {
     e.preventDefault();
     error = '';
@@ -34,12 +42,17 @@
         return;
       }
     }
+    if (proxyMode === 'custom' && !proxyUrl) {
+      error = '请输入自定义代理 URL';
+      return;
+    }
     submitting = true;
     try {
+      const proxy = getProxy();
       if (isEditing) {
-        await rulesStore.edit(editRule!.name, name, localAddr, remoteAddr, upstream, protocol);
+        await rulesStore.edit(editRule!.name, name, localAddr, remoteAddr, upstream, protocol, proxy);
       } else {
-        await rulesStore.add(name, localAddr, remoteAddr, upstream, protocol);
+        await rulesStore.add(name, localAddr, remoteAddr, upstream, protocol, proxy);
       }
       onclose();
     } catch (err: any) {
@@ -88,6 +101,20 @@
         <div class="form-group">
           <label for="rule-upstream">上游 URL</label>
           <input id="rule-upstream" type="text" bind:value={upstream} placeholder={protocol === 'http' ? 'https://example.com' : 'wss://example.com/ws'} />
+        </div>
+      {/if}
+      <div class="form-group">
+        <label for="rule-proxy-mode">代理</label>
+        <select id="rule-proxy-mode" bind:value={proxyMode}>
+          <option value="inherit">使用全局设置</option>
+          <option value="direct">直连（不走代理）</option>
+          <option value="custom">自定义...</option>
+        </select>
+      </div>
+      {#if proxyMode === 'custom'}
+        <div class="form-group form-group--proxy-url">
+          <label for="rule-proxy-url">代理 URL</label>
+          <input id="rule-proxy-url" type="text" bind:value={proxyUrl} placeholder="socks5://127.0.0.1:1080" />
         </div>
       {/if}
       <div class="form-actions">

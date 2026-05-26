@@ -86,6 +86,11 @@ func (d *Daemon) Context() context.Context {
 	return d.ctx
 }
 
+// Cfg returns the daemon's current configuration.
+func (d *Daemon) Cfg() *config.Config {
+	return d.cfg
+}
+
 // Start launches all rules from the daemon's configuration. Rules with
 // enabled=false are loaded into the rules map with a noopProxy so they appear
 // in listings but do not bind to the network. Errors for individual rules are
@@ -134,6 +139,11 @@ func (d *Daemon) addRule(rule config.Rule, preserveOrder int) error {
 		Stats() proxy.ProxyStatsSnapshot
 	}
 
+	dialer, dialErr := proxy.ResolveProxyDialer(d.cfg.Proxy, rule.Proxy)
+	if dialErr != nil {
+		return fmt.Errorf("resolve proxy for rule %q: %w", rule.Name, dialErr)
+	}
+
 	switch rule.Protocol {
 	case "tcp":
 		l, err := net.Listen("tcp", rule.LocalAddr)
@@ -147,6 +157,7 @@ func (d *Daemon) addRule(rule config.Rule, preserveOrder int) error {
 			RemoteAddr: rule.RemoteAddr,
 			Plugins:    d.buildPluginChain(rule),
 			KeepAlive:  d.cfg.TCP.IsKeepAlive(),
+			Dialer:     dialer,
 		}
 		pxy = tcpProxy
 		go func() {
@@ -190,6 +201,7 @@ func (d *Daemon) addRule(rule config.Rule, preserveOrder int) error {
 			Upstream:  rule.Upstream,
 			Plugins:   d.buildPluginChain(rule),
 			KeepAlive: d.cfg.HTTP.IsKeepAlive(),
+			Dialer:    dialer,
 		}
 		pxy = httpProxy
 		go func() {
@@ -210,6 +222,7 @@ func (d *Daemon) addRule(rule config.Rule, preserveOrder int) error {
 			Upstream:  rule.Upstream,
 			Plugins:   d.buildPluginChain(rule),
 			KeepAlive: d.cfg.WS.IsKeepAlive(),
+			Dialer:    dialer,
 		}
 		pxy = wsProxy
 		go func() {
@@ -390,6 +403,7 @@ type RuleDTO struct {
 	RemoteAddr string `json:"remote_addr,omitempty"`
 	Upstream   string `json:"upstream,omitempty"`
 	Protocol   string `json:"protocol"`
+	Proxy      string `json:"proxy,omitempty"`
 	Enabled    bool   `json:"enabled"`
 	Active     bool   `json:"active"`
 	ConnCount  int64  `json:"conn_count"`
@@ -417,6 +431,7 @@ func (d *Daemon) ListRuleDTOs() []RuleDTO {
 				LocalAddr:  info.Rule.LocalAddr,
 				RemoteAddr: info.Rule.RemoteAddr,
 				Protocol:   info.Rule.Protocol,
+			Proxy:      info.Rule.Proxy,
 				Upstream:   info.Rule.Upstream,
 				Enabled:    info.Rule.IsEnabled(),
 				Active:     info.Listener != nil,
@@ -453,6 +468,18 @@ func (d *Daemon) ExportConfig() (string, error) {
 
 	buf.WriteString("[ws]\n")
 	buf.WriteString(fmt.Sprintf("keepalive = %v\n\n", d.cfg.WS.IsKeepAlive()))
+	if d.cfg.Proxy.IsEnabled() {
+		buf.WriteString("[proxy]\n")
+		buf.WriteString(fmt.Sprintf("type = %q\n", d.cfg.Proxy.Type))
+		buf.WriteString(fmt.Sprintf("address = %q\n", d.cfg.Proxy.Address))
+		if d.cfg.Proxy.Username != "" {
+			buf.WriteString(fmt.Sprintf("username = %q\n", d.cfg.Proxy.Username))
+		}
+		if d.cfg.Proxy.Password != "" {
+			buf.WriteString(fmt.Sprintf("password = %q\n", d.cfg.Proxy.Password))
+		}
+		buf.WriteString("\n")
+	}
 	for _, info := range d.ListRules() {
 		buf.WriteString("[[rules]]\n")
 		buf.WriteString(fmt.Sprintf("name = %q\n", info.Rule.Name))
@@ -464,6 +491,9 @@ func (d *Daemon) ExportConfig() (string, error) {
 			buf.WriteString(fmt.Sprintf("upstream = %q\n", info.Rule.Upstream))
 		}
 		buf.WriteString(fmt.Sprintf("protocol = %q\n", info.Rule.Protocol))
+		if info.Rule.Proxy != "" {
+			buf.WriteString(fmt.Sprintf("proxy = %q\n", info.Rule.Proxy))
+		}
 		if !info.Rule.IsEnabled() {
 			buf.WriteString("enabled = false\n")
 		}
@@ -495,6 +525,11 @@ func (d *Daemon) saveConfig() {
 		logger.SysErrorf("failed to rename config: %v", err)
 		return
 	}
+}
+
+func (d *Daemon) SetProxyConfig(proxyCfg config.ProxyConfig) {
+	d.cfg.Proxy = proxyCfg
+	d.saveConfig()
 }
 
 // ImportConfig replaces the current configuration with the provided TOML

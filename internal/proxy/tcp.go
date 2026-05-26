@@ -20,6 +20,7 @@ type TCPProxy struct {
 
 	KeepAlive     bool
 	KeepAliveIdle time.Duration
+	Dialer        ProxyDialer
 
 	listener  net.Listener
 	stats     ProxyStats
@@ -79,7 +80,13 @@ func (p *TCPProxy) handleConn(ctx context.Context, local net.Conn) {
 	p.stats.IncTotal()
 	defer p.stats.DecConn()
 
-	upstream, err := net.Dial("tcp", p.RemoteAddr)
+	var upstream net.Conn
+	var err error
+	if p.Dialer != nil {
+		upstream, err = p.Dialer.Dial("tcp", p.RemoteAddr)
+	} else {
+		upstream, err = net.Dial("tcp", p.RemoteAddr)
+	}
 	if err != nil {
 		logger.Warnf(p.Name, "upstream dial %s: %v", p.RemoteAddr, err)
 		return

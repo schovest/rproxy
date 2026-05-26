@@ -8,6 +8,13 @@
   let version = $state('');
   let configText = $state('');
   let configLoading = $state(false);
+  let proxyType = $state('');
+  let proxyAddress = $state('');
+  let proxyUsername = $state('');
+  let proxyPassword = $state('');
+  let proxyLoading = $state(false);
+  let proxyError = $state('');
+  let proxySuccess = $state('');
   let configError = $state('');
   let configSuccess = $state('');
 
@@ -45,6 +52,33 @@
     }
   }
 
+  async function loadProxyConfig() {
+    proxyLoading = true;
+    proxyError = '';
+    try {
+      const cfg = await api.system.getProxyConfig();
+      proxyType = cfg.type || '';
+      proxyAddress = cfg.address || '';
+      proxyUsername = cfg.username || '';
+      proxyPassword = cfg.password || '';
+    } catch (e: any) {
+      proxyError = e?.message || String(e);
+    } finally {
+      proxyLoading = false;
+    }
+  }
+
+  async function saveProxyConfig() {
+    proxyError = '';
+    proxySuccess = '';
+    try {
+      await api.system.setProxyConfig(proxyType, proxyAddress, proxyUsername, proxyPassword);
+      proxySuccess = '代理配置已保存';
+    } catch (e: any) {
+      proxyError = e?.message || String(e);
+    }
+  }
+
   function handleThemeChange(theme: Theme) {
     settingsStore.setTheme(theme);
   }
@@ -52,6 +86,7 @@
   $effect(() => {
     loadStatus();
     loadConfig();
+    loadProxyConfig();
   });
 </script>
 
@@ -85,8 +120,43 @@
     </div>
   </div>
 
+
+  <div class="section">
+    <h3>全局代理</h3>
+    {#if proxyError}
+      <div class="error-msg">{proxyError}</div>
+    {/if}
+    {#if proxySuccess}
+      <div class="success-msg">{proxySuccess}</div>
+    {/if}
+    <div class="form-group">
+      <label for="proxy-type">类型</label>
+      <select id="proxy-type" bind:value={proxyType}>
+        <option value="">关闭</option>
+        <option value="socks5">SOCKS5</option>
+        <option value="http">HTTP CONNECT</option>
+      </select>
+    </div>
+    <div class="form-group">
+      <label for="proxy-address">地址</label>
+      <input id="proxy-address" type="text" bind:value={proxyAddress} placeholder="127.0.0.1:1080" />
+    </div>
+    <div class="form-group">
+      <label for="proxy-username">用户名</label>
+      <input id="proxy-username" type="text" bind:value={proxyUsername} placeholder="可选" />
+    </div>
+    <div class="form-group">
+      <label for="proxy-password">密码</label>
+      <input id="proxy-password" type="password" bind:value={proxyPassword} placeholder="可选" />
+    </div>
+    <div class="button-group">
+      <button class="btn btn-primary" onclick={saveProxyConfig} disabled={proxyLoading}>保存代理配置</button>
+    </div>
+  </div>
+
   <div class="section">
     <h3>界面设置</h3>
+
     <div class="setting-row">
       <span>主题</span>
       <div class="theme-buttons">
@@ -125,5 +195,9 @@
   .theme-buttons .btn.active { background: var(--accent); color: white; border-color: var(--accent); }
   .error-msg { background: rgba(239,68,68,0.1); color: var(--error); padding: 8px 12px; border-radius: 6px; margin-bottom: 8px; font-size: 0.85rem; }
   .success-msg { background: rgba(74,222,128,0.1); color: var(--success); padding: 8px 12px; border-radius: 6px; margin-bottom: 8px; font-size: 0.85rem; }
+  .form-group { margin-bottom: 12px; }
+  .form-group label { display: block; margin-bottom: 4px; font-size: 0.85rem; color: var(--text-muted); }
+  .form-group input, .form-group select { width: 100%; padding: 8px 12px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font-size: 0.9rem; }
+  .form-group input:focus, .form-group select:focus { outline: none; border-color: var(--accent); }
   .about-text { color: var(--text-muted); font-size: 0.9rem; margin: 4px 0; }
 </style>

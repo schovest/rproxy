@@ -19,13 +19,14 @@ func (s *RuleService) ListRules() []daemon.RuleDTO {
 	return s.daemon.ListRuleDTOs()
 }
 
-func (s *RuleService) AddRule(name, localAddr, remoteAddr, upstream, protocol string) error {
+func (s *RuleService) AddRule(name, localAddr, remoteAddr, upstream, protocol, proxy string) error {
 	rule := config.Rule{
 		Name:       name,
 		LocalAddr:  localAddr,
 		RemoteAddr: remoteAddr,
 		Upstream:   upstream,
 		Protocol:   protocol,
+		Proxy:      proxy,
 	}
 	if err := rule.Validate(); err != nil {
 		return err
@@ -37,13 +38,14 @@ func (s *RuleService) AddRule(name, localAddr, remoteAddr, upstream, protocol st
 	return nil
 }
 
-func (s *RuleService) UpdateRule(originalName, name, localAddr, remoteAddr, upstream, protocol string) error {
+func (s *RuleService) UpdateRule(originalName, name, localAddr, remoteAddr, upstream, protocol, proxy string) error {
 	rule := config.Rule{
 		Name:       name,
 		LocalAddr:  localAddr,
 		RemoteAddr: remoteAddr,
 		Upstream:   upstream,
 		Protocol:   protocol,
+		Proxy:      proxy,
 	}
 	if err := rule.Validate(); err != nil {
 		return err
@@ -167,3 +169,32 @@ func (s *SystemService) ExportConfig() (string, error) {
 func (s *SystemService) ImportConfig(tomlContent string) error {
 	return s.daemon.ImportConfig(tomlContent)
 }
+
+type ProxyConfigDTO struct {
+	Type     string `json:"type"`
+	Address  string `json:"address"`
+	Username string `json:"username"`
+	Password string `json:"password"`
+}
+
+func (s *SystemService) GetProxyConfig() ProxyConfigDTO {
+	cfg := s.daemon.Cfg().Proxy
+	return ProxyConfigDTO{
+		Type:     cfg.Type,
+		Address:  cfg.Address,
+		Username: cfg.Username,
+		Password: cfg.Password,
+	}
+}
+
+func (s *SystemService) SetProxyConfig(dto ProxyConfigDTO) error {
+	s.daemon.SetProxyConfig(config.ProxyConfig{
+		Type:     dto.Type,
+		Address:  dto.Address,
+		Username: dto.Username,
+		Password: dto.Password,
+	})
+	return nil
+}
+
+func (s *App) Cfg() *config.Config { return s.cfg }
