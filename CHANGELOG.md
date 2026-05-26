@@ -5,6 +5,25 @@ All notable changes to rproxy are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-05-26
+
+### Added
+
+- 上游代理支持：新增 `[proxy]` 全局配置段，支持 SOCKS5 和 HTTP CONNECT
+  两种代理协议。规则级 `proxy` 字段可覆盖全局设置或指定直连。
+- Web UI 规则编辑表单新增代理选择（全局/直连/自定义 URL）。
+- Web UI 系统设置页新增全局代理配置（类型、地址、用户名、密码）。
+- CLI `add`/`update` 子命令新增 `--proxy` flag，`list` 输出显示代理配置。
+- Makefile 新增 `darwin-desktop` 交叉编译目标。
+- 新增 `doc/AGENTS.md` AI 编码代理开发参考文档。
+
+### Changed
+
+- `Config` 结构新增 `Proxy` 字段（`ProxyConfig` 类型）。
+- `Rule` 结构新增 `Proxy` 字段。
+- `TCPProxy`/`HTTPProxy`/`WSProxy` 新增 `Dialer` 字段。
+- `RuleDTO` 新增 `proxy` 字段，IPC 协议同步更新。
+
 ## [1.2.0] - 2026-05-23
 
 ### Added
