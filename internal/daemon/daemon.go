@@ -86,6 +86,11 @@ func (d *Daemon) Context() context.Context {
 	return d.ctx
 }
 
+// Cfg returns the daemon's current configuration.
+func (d *Daemon) Cfg() *config.Config {
+	return d.cfg
+}
+
 // Start launches all rules from the daemon's configuration. Rules with
 // enabled=false are loaded into the rules map with a noopProxy so they appear
 // in listings but do not bind to the network. Errors for individual rules are
@@ -520,6 +525,11 @@ func (d *Daemon) saveConfig() {
 		logger.SysErrorf("failed to rename config: %v", err)
 		return
 	}
+}
+
+func (d *Daemon) SetProxyConfig(proxyCfg config.ProxyConfig) {
+	d.cfg.Proxy = proxyCfg
+	d.saveConfig()
 }
 
 // ImportConfig replaces the current configuration with the provided TOML
