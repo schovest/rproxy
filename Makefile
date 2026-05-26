@@ -86,6 +86,10 @@ darwin-server: darwin-amd64-server darwin-arm64-server
 darwin-amd64-server: $(BUILD_DIR)/$(BINARY)-darwin-amd64
 darwin-arm64-server: $(BUILD_DIR)/$(BINARY)-darwin-arm64
 
+darwin-desktop: darwin-amd64-desktop darwin-arm64-desktop
+darwin-amd64-desktop: $(BUILD_DIR)/rproxy-desktop-darwin-amd64
+darwin-arm64-desktop: $(BUILD_DIR)/rproxy-desktop-darwin-arm64
+
 $(BUILD_DIR)/$(BINARY)-linux-amd64: build-frontend
 	@mkdir -p $(BUILD_DIR)
 	GOOS=linux   GOARCH=amd64 go build -tags "server" -ldflags "$(LDFLAGS)" -o $@ $(MAIN)
@@ -128,6 +132,16 @@ $(BUILD_DIR)/rproxy-desktop-linux-arm64: build-frontend
 		mkdir -p $(BUILD_DIR) && \
 		GOOS=linux GOARCH=arm64 CGO_ENABLED=1 CC=aarch64-linux-gnu-gcc go build -tags "desktop" -ldflags "$(LDFLAGS)" -o $@ $(MAIN); \
 	fi
+
+## macOS desktop targets (requires macOS SDK, build on macOS only)
+
+$(BUILD_DIR)/rproxy-desktop-darwin-amd64: build-frontend
+	@mkdir -p $(BUILD_DIR)
+	GOOS=darwin GOARCH=amd64 CGO_ENABLED=1 go build -tags "desktop" -ldflags "$(LDFLAGS)" -o $@ $(MAIN)
+
+$(BUILD_DIR)/rproxy-desktop-darwin-arm64: build-frontend
+	@mkdir -p $(BUILD_DIR)
+	GOOS=darwin GOARCH=arm64 CGO_ENABLED=1 go build -tags "desktop" -ldflags "$(LDFLAGS)" -o $@ $(MAIN)
 
 ## Windows desktop targets (pure Go, uses WebView2 via syscall)
 windows-desktop: windows-amd64-desktop windows-arm64-desktop
