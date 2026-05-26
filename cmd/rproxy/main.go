@@ -74,6 +74,7 @@ var addCmd = &cobra.Command{
 		remote, _ := cmd.Flags().GetString("remote")
 		proto, _ := cmd.Flags().GetString("proto")
 		upstream, _ := cmd.Flags().GetString("upstream")
+		proxy, _ := cmd.Flags().GetString("proxy")
 
 		client := daemon.NewIPCClient(getControlAddr())
 		return client.AddRule(config.Rule{
@@ -82,6 +83,7 @@ var addCmd = &cobra.Command{
 			RemoteAddr: remote,
 			Upstream:   upstream,
 			Protocol:   proto,
+			Proxy:      proxy,
 		})
 	},
 }
@@ -114,8 +116,12 @@ var listCmd = &cobra.Command{
 			if dest == "" {
 				dest = r.Upstream
 			}
-			fmt.Printf("%-20s %-24s -> %-32s %s\n",
-				r.Name, r.LocalAddr, dest, r.Protocol)
+			p := r.Proxy
+			if p == "" {
+				p = "(global)"
+			}
+			fmt.Printf("%-20s %-24s -> %-32s %-8s proxy=%s\n",
+				r.Name, r.LocalAddr, dest, r.Protocol, p)
 		}
 		return nil
 	},
@@ -158,6 +164,7 @@ var updateCmd = &cobra.Command{
 		proto, _ := cmd.Flags().GetString("proto")
 		upstream, _ := cmd.Flags().GetString("upstream")
 		newName, _ := cmd.Flags().GetString("new-name")
+		proxy, _ := cmd.Flags().GetString("proxy")
 
 		client := daemon.NewIPCClient(getControlAddr())
 		return client.UpdateRule(args[0], config.Rule{
@@ -166,6 +173,7 @@ var updateCmd = &cobra.Command{
 			RemoteAddr: remote,
 			Upstream:   upstream,
 			Protocol:   proto,
+			Proxy:      proxy,
 		})
 	},
 }
@@ -185,6 +193,7 @@ func init() {
 	addCmd.Flags().String("remote", "", "Remote target address")
 	addCmd.Flags().String("upstream", "", "Upstream URL (for http/ws, e.g. https://google.com)")
 	addCmd.Flags().String("proto", "tcp", "Protocol: tcp, udp, http, ws")
+	addCmd.Flags().String("proxy", "", "Proxy: empty=global, direct=no proxy, socks5://host:port=custom")
 	addCmd.MarkFlagRequired("local")
 
 	updateCmd.Flags().String("local", "", "Local listen address")
@@ -192,6 +201,7 @@ func init() {
 	updateCmd.Flags().String("upstream", "", "Upstream URL (for http/ws)")
 	updateCmd.Flags().String("proto", "", "Protocol: tcp, udp, http, ws")
 	updateCmd.Flags().String("new-name", "", "New rule name (defaults to original)")
+	updateCmd.Flags().String("proxy", "", "Proxy: empty=global, direct=no proxy, socks5://host:port=custom")
 }
 
 func getControlAddr() string {
