@@ -23,6 +23,7 @@ type Rule struct {
 	Upstream   string   `toml:"upstream"`
 	Protocol   string   `toml:"protocol"`
 	Mode       string   `toml:"mode"`
+	Proxy      string   `toml:"proxy,omitempty"`
 	Plugins    []string `toml:"plugins"`
 	Enabled    *bool    `toml:"enabled,omitempty"`
 }
@@ -57,11 +58,23 @@ func (c WSConfig) IsKeepAlive() bool {
 	return c.KeepAlive == nil || *c.KeepAlive
 }
 
+type ProxyConfig struct {
+	Type     string `toml:"type"`
+	Address  string `toml:"address"`
+	Username string `toml:"username"`
+	Password string `toml:"password"`
+}
+
+func (p ProxyConfig) IsEnabled() bool {
+	return p.Address != ""
+}
+
 type Config struct {
 	Server ServerConfig `toml:"server"`
 	TCP    TCPConfig    `toml:"tcp"`
 	HTTP   HTTPConfig   `toml:"http"`
 	WS     WSConfig     `toml:"ws"`
+	Proxy  ProxyConfig  `toml:"proxy"`
 	Rules  []Rule       `toml:"rules"`
 }
 
@@ -194,6 +207,18 @@ func (r *Rule) Validate() error {
 		}
 	default:
 		return fmt.Errorf("protocol must be one of tcp, udp, http, ws, got %q", r.Protocol)
+	}
+	if r.Proxy != "" && r.Proxy != "direct" {
+		u, err := url.Parse(r.Proxy)
+		if err != nil {
+			return fmt.Errorf("invalid proxy URL: %w", err)
+		}
+		if u.Scheme != "socks5" && u.Scheme != "http" {
+			return fmt.Errorf("proxy type must be socks5 or http, got %q", u.Scheme)
+		}
+		if u.Host == "" {
+			return fmt.Errorf("proxy address is required")
+		}
 	}
 	return nil
 }
