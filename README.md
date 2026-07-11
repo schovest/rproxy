@@ -2,6 +2,42 @@
 
 跨平台反向代理工具，支持 TCP、UDP、HTTP、WebSocket 四种协议转发。单二进制、零依赖，带 CLI 和 Web UI。
 
+[![Release](https://img.shields.io/github/v/release/schovest/rproxy?style=flat-square)](https://github.com/schovest/rproxy/releases)
+[![License: MIT](https://img.shields.io/github/license/schovest/rproxy?style=flat-square)](LICENSE)
+[![Go](https://img.shields.io/badge/Go-1.26+-00ADD8?style=flat-square&logo=go)](https://go.dev)
+
+---
+
+## 安装
+
+### 一键安装 / 升级
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/schovest/rproxy/main/scripts/install.sh | sh
+```
+
+自动检测最新版本，下载对应平台的二进制到 `~/.local/bin/rproxy`。再次运行即为升级——已是最新版则自动跳过。
+
+### 手动下载
+
+前往 [Releases](https://github.com/schovest/rproxy/releases) 页面，选择对应平台的二进制文件：
+
+| 文件 | 平台 |
+|------|------|
+| `rproxy-linux-amd64` | Linux x86_64 |
+| `rproxy-linux-arm64` | Linux ARM64 |
+| `rproxy-darwin-amd64` | macOS Intel |
+| `rproxy-darwin-arm64` | macOS Apple Silicon |
+| `rproxy-windows-amd64.exe` | Windows x86_64 |
+| `rproxy-windows-arm64.exe` | Windows ARM64 |
+
+```bash
+chmod +x rproxy
+sudo mv rproxy /usr/local/bin/
+```
+
+---
+
 ## 功能特性
 
 - **四协议支持** — TCP/UDP (L4 透传) + HTTP/WS (L7 反向代理)
@@ -39,18 +75,7 @@ make windows-arm64
 make darwin-arm64
 ```
 
-构建产物输出到 `build/` 目录：
-
-| 文件 | 平台 |
-|------|------|
-| `rproxy-linux-amd64` | Linux x86_64 |
-| `rproxy-linux-arm64` | Linux ARM64 |
-| `rproxy-darwin-amd64` | macOS Intel |
-| `rproxy-darwin-arm64` | macOS Apple Silicon |
-| `rproxy-windows-amd64.exe` | Windows x86_64 |
-| `rproxy-windows-arm64.exe` | Windows ARM64 |
-
-版本和 commit 通过 `-ldflags` 注入：
+构建产物输出到 `build/` 目录，命名规则同[下载安装](#手动下载)。版本和 commit 通过 `-ldflags` 注入：
 
 ```bash
 VERSION=$(git describe --tags --dirty --always)
@@ -389,4 +414,4 @@ rproxy/
 
 ## 许可证
 
-MIT
+[MIT](LICENSE)
