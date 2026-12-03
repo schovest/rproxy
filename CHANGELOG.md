@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- 透明反代（HTTP/WS）：每条规则新增 `rewrite_referer`、`rewrite_origin`、
+  `rewrite_location`、`rewrite_cookie`、`forward_ws_headers` 开关，默认开启。
+  - Referer/Origin 只在 host 与代理访问地址一致时改写为上游 origin；
+    外部域名和 `Origin: null` 不受影响。
+  - Location 指向上游 host 时改写为当前访问代理的 `scheme://host`。
+  - `Set-Cookie` 的 Domain 改写为代理 host（IP/localhost 时移除），
+    按访问协议增删 `Secure`。
+  - WS 握手转发 Cookie/Authorization/Referer/Origin 等头，转发并回显
+    子协议，转发上游 Set-Cookie；上游拨号失败返回 502。
+- Web UI 规则编辑弹窗新增“透明反代”开关区块。
+- CLI `add`/`update` 新增 `--rewrite-referer`、`--rewrite-origin`、
+  `--rewrite-location`、`--rewrite-cookie`、`--forward-ws-headers`。
+- `RuleDTO`、IPC 和 `ExportConfig` 同步新增透明反代字段。
 - `rproxy service` 子命令：`register`（别名 `install`）、`unregister`
   （别名 `uninstall`）、`status`。Linux 使用 systemd，Windows 使用 nssm；
   支持 `--user`、`--name`、`--config`、`--bin`、`--listen`、`--force`、
@@ -19,16 +32,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `--webui` 模式现在同时启动 IPC 控制和 PID 文件，CLI 可以直接管理该进程。
 - 新增 `internal/service` 包（systemd/nssm 后端、unit 渲染、dry-run）和
   `daemon.StartControl`；PID 文件改为 tmp+rename 原子写入，不再跟随符号链接。
-- 新增 `docs/superpowers/specs/2026-12-03-service-cli-design.md` 与对应计划。
+- 新增透明反代与 service CLI 的设计/计划文档。
 
 ### Changed
 
+- HTTP 反代从 `ReverseProxy.Director` 切换为 `Rewrite`：
+  `X-Forwarded-For`、`X-Forwarded-Host`、`X-Forwarded-Proto`、`Forwarded`
+  现在原样透传，不再自动追加客户端 IP。
+- WS 反代在完成上游拨号后再接受客户端握手，以便回显子协议与
+  Set-Cookie；上游不可达时返回 502，而不是先升级再断开。
 - `rproxy ui` 子命令移除，改用 `rproxy run --webui`。
 - server 与 desktop 构建统一使用同一套 Cobra CLI；desktop 二进制无参数
   启动时仍打开 GUI，`run --gui` 在 server 构建中会给出明确提示。
 - `--listen` 默认值统一为 `localhost:9528`（此前 desktop 二进制的
   web-only 分支默认为 `0.0.0.0:9528`）。
 - Makefile `run-web` 目标改用 `run --webui`。
+
+### Fixed
+
+- 修复 `HTTPProxy`/`WSProxy` 的 `server` 指针在 `Serve` 与 `Close` 之间的
+  数据竞态。
 
 ### Removed
 

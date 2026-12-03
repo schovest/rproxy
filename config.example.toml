@@ -37,6 +37,10 @@ local_addr = "0.0.0.0:44479"
 upstream = "wss://echo.websocket.org"
 protocol = "ws"
 enabled = false
+# 透明反代（默认开启）
+# rewrite_referer    = true
+# rewrite_origin     = true
+# forward_ws_headers = true
 
 [[rules]]
 name = "http"
@@ -44,4 +48,9 @@ local_addr = "0.0.0.0:44466"
 upstream = "http://example.com:80"
 protocol = "http"
 enabled = false
+# 透明反代（默认开启）
+# rewrite_referer  = true
+# rewrite_origin   = true
+# rewrite_location = true
+# rewrite_cookie   = true
 

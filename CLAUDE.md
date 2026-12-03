@@ -65,6 +65,7 @@ internal/
     tcp.go               TCPProxy struct + Serve / handleConn / Close
     udp.go               UDPProxy struct + Serve / handlePacket / Close
     http.go              HTTPProxy struct + Serve (httputil.ReverseProxy) / Close
+    rewrite.go           RewriteConfig + Referer/Origin/Location/Set-Cookie helpers
     ws.go                WSProxy struct + Serve (nhooyr.io/websocket) / Close
     keepalive.go         keepAliveListener wrapper + defaultKeepAliveIdle const
     stats.go             ProxyStats (atomic) + ProxyStatsSnapshot + copyCount helper
@@ -190,6 +191,13 @@ protocol = "tcp"                  # tcp | udp | http | ws (required)
 enabled = true                    # defaults to true if omitted
 proxy = ""                        # "" = inherit global, "direct" = bypass, "socks5://host:port" = custom
 plugins = []                      # plugin names from daemon registry
+
+# transparent reverse proxy (HTTP/WS; all default true)
+rewrite_referer = true            # Referer -> upstream origin (HTTP/WS)
+rewrite_origin = true             # Origin -> upstream origin (HTTP/WS)
+rewrite_location = true           # upstream Location -> public proxy origin (HTTP)
+rewrite_cookie = true             # Set-Cookie Domain/Secure -> public proxy origin (HTTP/WS)
+forward_ws_headers = true         # forward WS handshake headers + subprotocols (WS)
 ```
 
 ### Key Validation Rules
@@ -204,6 +212,7 @@ plugins = []                      # plugin names from daemon registry
 | `proxy` (rule) | empty / `"direct"` / valid URL with scheme `socks5` or `http` |
 | `proxy.type` (global) | `socks5` or `http` |
 | `proxy.address` (global) | `host:port`, required when type is set |
+| transparent options | per-rule toggles, default `true`; ignored for tcp/udp |
 
 `Rule.Enabled` uses `*bool` to distinguish absent (defaults to true) from explicit false. `mode` field is deprecated and ignored.
 
@@ -292,6 +301,25 @@ the service manager; it never copies the binary or creates a config file.
 - `--user` produces a systemd user unit under `$XDG_CONFIG_HOME/systemd/user`.
 - The `Runner` interface is the test seam; tests inject a fake runner plus a temp
   unit directory, so no real systemd/nssm state is touched.
+
+### Transparent Reverse Proxy (HTTP/WS)
+
+`internal/proxy/rewrite.go` holds the per-rule `RewriteConfig` and the
+Referer/Origin/Location/Set-Cookie rewrite helpers. `HTTPProxy` uses
+`httputil.ReverseProxy.Rewrite` (not `Director`) so the client's
+`Forwarded`/`X-Forwarded-*` headers are copied verbatim and no client IP is
+appended. A per-request public origin (`scheme://Host`) is carried in the
+request context for `ModifyResponse` Location/Set-Cookie rewriting.
+
+`WSProxy` copies client handshake headers (minus hop-by-hop, WebSocket, and
+content headers) into `websocket.DialOptions.HTTPHeader`, rewrites
+Referer/Origin to the upstream HTTP origin (`ws`→`http`, `wss`→`https`),
+forwards subprotocols, and dials the upstream before accepting the client so
+the selected subprotocol and upstream `Set-Cookie` headers can be relayed.
+Upstream dial failure returns 502.
+
+All options default to true and are per-rule; `RuleDTO`, the IPC message, CLI
+`add`/`update`, and the rule modal expose them.
 
 ### Web UI Architecture
 
@@ -444,6 +472,8 @@ Config tests use `ParseString()` for inline TOML or `t.TempDir()` + `os.WriteFil
 4. **`ExportConfig` must stay in sync** — when adding config fields, update both the TOML parse path and the `ExportConfig` serialization.
 5. **`RuleDTO` must mirror Rule changes** — client-facing DTO must include any new user-visible fields.
 6. **UDP proxy exclusion** — UDP does not use ProxyDialer (SOCKS5 UDP ASSOCIATE is out of scope). Proxy config on UDP rules is silently ignored at runtime.
+7. **Do not go back to `ReverseProxy.Director`** without handling X-Forwarded-For explicitly: Director auto-appends the client IP. The transparent proxy relies on `Rewrite` + `copyForwardingHeaders` to preserve the client values verbatim.
+8. **New rule fields must flow through all layers** — `config.Rule` → `RuleDTO` → UI bindings/websocket dispatch → `api.ts`/RuleModal → IPC/CLI → `ExportConfig`. Missing a layer silently resets the option.
 
 ---
 

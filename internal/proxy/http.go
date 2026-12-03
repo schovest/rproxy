@@ -8,26 +8,28 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"strings"
-	"time"
 	"sync"
+	"time"
 
 	"rproxy/internal/logger"
 	"rproxy/internal/plugin"
 )
 
 type HTTPProxy struct {
-	Name      string
-	LocalAddr string
-	Upstream  string
-	Plugins   *plugin.Chain
+	Name          string
+	LocalAddr     string
+	Upstream      string
+	Plugins       *plugin.Chain
 	Transport     *http.Transport
 	KeepAlive     bool
 	KeepAliveIdle time.Duration
 	Dialer        ProxyDialer
+	Rewrite       RewriteConfig
 
-	server    *http.Server
-	stats     ProxyStats
-	wg        sync.WaitGroup
+	mu     sync.Mutex
+	server *http.Server
+	stats  ProxyStats
+	wg     sync.WaitGroup
 }
 
 func (p *HTTPProxy) ConnCount() int64 {
@@ -53,7 +55,9 @@ func (p *HTTPProxy) Serve(ctx context.Context, listener net.Listener) error {
 	}
 
 	rp := httputil.NewSingleHostReverseProxy(target)
-	rp.Director = func(req *http.Request) {
+	rp.Director = nil // Rewrite replaces the default Director.
+	rp.Rewrite = func(pr *httputil.ProxyRequest) {
+		req := pr.Out
 		req.URL.Scheme = target.Scheme
 		req.URL.Host = target.Host
 		req.Host = target.Host
@@ -61,8 +65,22 @@ func (p *HTTPProxy) Serve(ctx context.Context, listener net.Listener) error {
 			req.URL.Path = singleJoiningSlash(target.Path, req.URL.Path)
 			req.URL.RawPath = singleJoiningSlash(target.RawPath, req.URL.RawPath)
 		}
-		if _, ok := req.Header["User-Agent"]; !ok {
-			req.Header.Set("User-Agent", "")
+
+		// The Rewrite path strips forwarding headers; preserve exactly what
+		// the client sent (no automatic X-Forwarded-For append).
+		copyForwardingHeaders(req.Header, pr.In.Header)
+
+		public := requestOrigin(pr.In)
+		upstream := upstreamHTTPOrigin(target)
+		if p.Rewrite.Referer {
+			rewriteHeaderValues(req.Header, "Referer", func(v string) string {
+				return rewriteRefererValue(v, public, upstream)
+			})
+		}
+		if p.Rewrite.Origin {
+			rewriteHeaderValues(req.Header, "Origin", func(v string) string {
+				return rewriteOriginValue(v, public, upstream)
+			})
 		}
 	}
 
@@ -95,6 +113,14 @@ func (p *HTTPProxy) Serve(ctx context.Context, listener net.Listener) error {
 		if resp.ContentLength > 0 {
 			p.stats.AddBytesOut(resp.ContentLength)
 		}
+		if public := publicOriginFromContext(resp.Request); public != nil && public.Host != "" {
+			if p.Rewrite.Location {
+				rewriteLocationHeaders(resp.Header, target, public)
+			}
+			if p.Rewrite.Cookie {
+				rewriteSetCookieHeaders(resp.Header, public)
+			}
+		}
 		return nil
 	}
 
@@ -105,29 +131,36 @@ func (p *HTTPProxy) Serve(ctx context.Context, listener net.Listener) error {
 		if r.ContentLength > 0 {
 			p.stats.AddBytesIn(r.ContentLength)
 		}
+		r = withPublicOrigin(r, requestOrigin(r))
 		rp.ServeHTTP(w, r)
 	})
 
-	p.server = &http.Server{Handler: handler}
+	srv := &http.Server{Handler: handler}
+	p.mu.Lock()
+	p.server = srv
+	p.mu.Unlock()
 
 	go func() {
 		<-ctx.Done()
-		p.server.Close()
+		srv.Close()
 	}()
 
 	p.wg.Add(1)
 	defer p.wg.Done()
 
 	logger.Infof(p.Name, "HTTP proxy started: %s -> %s", p.LocalAddr, p.Upstream)
-	if err := p.server.Serve(listener); err != nil && err != http.ErrServerClosed {
+	if err := srv.Serve(listener); err != nil && err != http.ErrServerClosed {
 		return err
 	}
 	return nil
 }
 
 func (p *HTTPProxy) Close() error {
-	if p.server != nil {
-		err := p.server.Close()
+	p.mu.Lock()
+	srv := p.server
+	p.mu.Unlock()
+	if srv != nil {
+		err := srv.Close()
 		p.wg.Wait()
 		return err
 	}

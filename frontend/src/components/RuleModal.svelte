@@ -1,6 +1,6 @@
 <script lang="ts">
   import { rulesStore } from '$lib/stores/rules';
-  import type { RuleDTO } from '$lib/api';
+  import type { RewriteOptions, RuleDTO } from '$lib/api';
 
   let { onclose, editRule = $bindable(undefined) }: { onclose: () => void; editRule?: RuleDTO } = $props();
 
@@ -12,10 +12,16 @@
   let upstream = $state(editRule?.upstream ?? '');
   let proxyMode = $state(editRule?.proxy === 'direct' ? 'direct' : editRule?.proxy ? 'custom' : 'inherit');
   let proxyUrl = $state(editRule?.proxy && editRule.proxy !== 'direct' ? editRule.proxy : '');
+  let rewriteReferer = $state(editRule?.rewrite_referer ?? true);
+  let rewriteOrigin = $state(editRule?.rewrite_origin ?? true);
+  let rewriteLocation = $state(editRule?.rewrite_location ?? true);
+  let rewriteCookie = $state(editRule?.rewrite_cookie ?? true);
+  let forwardWSHeaders = $state(editRule?.forward_ws_headers ?? true);
   let error = $state('');
   let submitting = $state(false);
 
   let isL4 = $derived(protocol === 'tcp' || protocol === 'udp');
+  let showTransparent = $derived(protocol === 'http' || protocol === 'ws');
 
   $effect(() => {
     if (protocol === 'tcp' || protocol === 'udp') {
@@ -49,10 +55,17 @@
     submitting = true;
     try {
       const proxy = getProxy();
+      const rewrite: RewriteOptions = {
+        rewrite_referer: rewriteReferer,
+        rewrite_origin: rewriteOrigin,
+        rewrite_location: rewriteLocation,
+        rewrite_cookie: rewriteCookie,
+        forward_ws_headers: forwardWSHeaders,
+      };
       if (isEditing) {
-        await rulesStore.edit(editRule!.name, name, localAddr, remoteAddr, upstream, protocol, proxy);
+        await rulesStore.edit(editRule!.name, name, localAddr, remoteAddr, upstream, protocol, proxy, rewrite);
       } else {
-        await rulesStore.add(name, localAddr, remoteAddr, upstream, protocol, proxy);
+        await rulesStore.add(name, localAddr, remoteAddr, upstream, protocol, proxy, rewrite);
       }
       onclose();
     } catch (err: any) {
@@ -117,6 +130,43 @@
           <input id="rule-proxy-url" type="text" bind:value={proxyUrl} placeholder="socks5://127.0.0.1:1080" />
         </div>
       {/if}
+      {#if showTransparent}
+        <div class="transparent-box">
+          <div class="transparent-head">
+            <span class="transparent-title">透明反代</span>
+            <span class="transparent-hint">默认开启；仅当 header 中的地址与访问代理时的地址一致时才替换。</span>
+          </div>
+          <div class="checkbox-grid">
+            <label class="checkbox-row" class:disabled={protocol === 'ws' && !forwardWSHeaders}>
+              <input type="checkbox" bind:checked={rewriteReferer} disabled={protocol === 'ws' && !forwardWSHeaders} />
+              Referer 覆写
+            </label>
+            <label class="checkbox-row" class:disabled={protocol === 'ws' && !forwardWSHeaders}>
+              <input type="checkbox" bind:checked={rewriteOrigin} disabled={protocol === 'ws' && !forwardWSHeaders} />
+              Origin 覆写
+            </label>
+            {#if protocol === 'http'}
+              <label class="checkbox-row">
+                <input type="checkbox" bind:checked={rewriteLocation} />
+                响应 Location 覆写
+              </label>
+            {/if}
+            <label class="checkbox-row">
+              <input type="checkbox" bind:checked={rewriteCookie} />
+              Set-Cookie 域名 / Secure 覆写
+            </label>
+            {#if protocol === 'ws'}
+              <label class="checkbox-row">
+                <input type="checkbox" bind:checked={forwardWSHeaders} />
+                转发 WS 握手头
+              </label>
+            {/if}
+          </div>
+          {#if protocol === 'ws' && !forwardWSHeaders}
+            <p class="transparent-hint">未开启握手头转发时，Referer/Origin 开关不会生效。</p>
+          {/if}
+        </div>
+      {/if}
       <div class="form-actions">
         <button type="button" class="btn" onclick={onclose}>取消</button>
         <button type="submit" class="btn btn-primary" disabled={submitting}>
@@ -145,4 +195,12 @@
   .btn-primary:hover { opacity: 0.9; }
   .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
   .error-msg { background: rgba(239,68,68,0.1); color: var(--error); padding: 8px 12px; border-radius: 6px; margin-bottom: 12px; font-size: 0.85rem; }
+  .transparent-box { margin-bottom: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+  .transparent-head { display: flex; flex-direction: column; gap: 2px; margin-bottom: 8px; }
+  .transparent-title { font-size: 0.85rem; color: var(--text); font-weight: 600; }
+  .transparent-hint { margin: 0; font-size: 0.75rem; color: var(--text-muted); line-height: 1.4; }
+  .checkbox-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; }
+  .checkbox-row { display: flex; align-items: center; gap: 6px; font-size: 0.82rem; color: var(--text); cursor: pointer; }
+  .checkbox-row input { width: auto; margin: 0; }
+  .checkbox-row.disabled { opacity: 0.5; cursor: not-allowed; }
 </style>

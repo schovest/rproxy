@@ -19,14 +19,14 @@ type ProxyStats struct {
 	connTotal atomic.Int64
 }
 
-func (s *ProxyStats) ConnCount() int64  { return s.connCount.Load() }
-func (s *ProxyStats) BytesIn() int64    { return s.bytesIn.Load() }
-func (s *ProxyStats) BytesOut() int64   { return s.bytesOut.Load() }
-func (s *ProxyStats) ConnTotal() int64  { return s.connTotal.Load() }
+func (s *ProxyStats) ConnCount() int64 { return s.connCount.Load() }
+func (s *ProxyStats) BytesIn() int64   { return s.bytesIn.Load() }
+func (s *ProxyStats) BytesOut() int64  { return s.bytesOut.Load() }
+func (s *ProxyStats) ConnTotal() int64 { return s.connTotal.Load() }
 
-func (s *ProxyStats) IncConn()    { s.connCount.Add(1) }
-func (s *ProxyStats) DecConn()    { s.connCount.Add(-1) }
-func (s *ProxyStats) IncTotal()   { s.connTotal.Add(1) }
+func (s *ProxyStats) IncConn()            { s.connCount.Add(1) }
+func (s *ProxyStats) DecConn()            { s.connCount.Add(-1) }
+func (s *ProxyStats) IncTotal()           { s.connTotal.Add(1) }
 func (s *ProxyStats) AddBytesIn(n int64)  { s.bytesIn.Add(n) }
 func (s *ProxyStats) AddBytesOut(n int64) { s.bytesOut.Add(n) }
 

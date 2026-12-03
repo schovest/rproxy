@@ -17,9 +17,9 @@ type UDPProxy struct {
 	RemoteAddr string
 	Plugins    *plugin.Chain
 
-	conn      *net.UDPConn
-	stats     ProxyStats
-	wg        sync.WaitGroup
+	conn  *net.UDPConn
+	stats ProxyStats
+	wg    sync.WaitGroup
 
 	clientMap   map[string]*udpSession
 	clientMapMu sync.Mutex

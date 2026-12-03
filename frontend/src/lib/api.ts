@@ -27,6 +27,14 @@
 // Go 端 Service struct 的每个导出方法自动对应一个 API 方法。
 // 前端 TypeScript 接口（RuleDTO/StatsSnapshot/LogEntry）与 Go JSON 标签保持同步。
 
+export interface RewriteOptions {
+  rewrite_referer: boolean;
+  rewrite_origin: boolean;
+  rewrite_location: boolean;
+  rewrite_cookie: boolean;
+  forward_ws_headers: boolean;
+}
+
 export interface RuleDTO {
   name: string;
   local_addr: string;
@@ -40,6 +48,11 @@ export interface RuleDTO {
   bytes_in: number;
   bytes_out: number;
   conn_total: number;
+  rewrite_referer: boolean;
+  rewrite_origin: boolean;
+  rewrite_location: boolean;
+  rewrite_cookie: boolean;
+  forward_ws_headers: boolean;
 }
 
 export interface ProxyConfigDTO {
@@ -181,13 +194,17 @@ async function callBinding(service: string, method: string, ...args: any[]): Pro
 export const api = {
   rules: {
     list: (): Promise<RuleDTO[]> => callBinding('RuleService', 'ListRules'),
-    add: (name: string, localAddr: string, remoteAddr: string, upstream: string, protocol: string, proxy: string) =>
-      callBinding('RuleService', 'AddRule', name, localAddr, remoteAddr, upstream, protocol, proxy),
+    add: (name: string, localAddr: string, remoteAddr: string, upstream: string, protocol: string, proxy: string, rewrite: RewriteOptions) =>
+      callBinding('RuleService', 'AddRule', name, localAddr, remoteAddr, upstream, protocol, proxy,
+        rewrite.rewrite_referer, rewrite.rewrite_origin, rewrite.rewrite_location,
+        rewrite.rewrite_cookie, rewrite.forward_ws_headers),
     remove: (name: string) => callBinding('RuleService', 'RemoveRule', name),
     pause: (name: string) => callBinding('RuleService', 'PauseRule', name),
     resume: (name: string) => callBinding('RuleService', 'ResumeRule', name),
-    update: (originalName: string, name: string, localAddr: string, remoteAddr: string, upstream: string, protocol: string, proxy: string) =>
-      callBinding('RuleService', 'UpdateRule', originalName, name, localAddr, remoteAddr, upstream, protocol, proxy),
+    update: (originalName: string, name: string, localAddr: string, remoteAddr: string, upstream: string, protocol: string, proxy: string, rewrite: RewriteOptions) =>
+      callBinding('RuleService', 'UpdateRule', originalName, name, localAddr, remoteAddr, upstream, protocol, proxy,
+        rewrite.rewrite_referer, rewrite.rewrite_origin, rewrite.rewrite_location,
+        rewrite.rewrite_cookie, rewrite.forward_ws_headers),
   },
   stats: {
     get: (): Promise<StatsSnapshot> => callBinding('StatsService', 'GetStats'),

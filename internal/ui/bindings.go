@@ -15,11 +15,13 @@ func NewRuleService(d *daemon.Daemon, app *App) *RuleService {
 	return &RuleService{daemon: d, app: app}
 }
 
+func boolPtr(v bool) *bool { return &v }
+
 func (s *RuleService) ListRules() []daemon.RuleDTO {
 	return s.daemon.ListRuleDTOs()
 }
 
-func (s *RuleService) AddRule(name, localAddr, remoteAddr, upstream, protocol, proxy string) error {
+func (s *RuleService) AddRule(name, localAddr, remoteAddr, upstream, protocol, proxy string, rewriteReferer, rewriteOrigin, rewriteLocation, rewriteCookie, forwardWSHeaders bool) error {
 	rule := config.Rule{
 		Name:       name,
 		LocalAddr:  localAddr,
@@ -27,6 +29,12 @@ func (s *RuleService) AddRule(name, localAddr, remoteAddr, upstream, protocol, p
 		Upstream:   upstream,
 		Protocol:   protocol,
 		Proxy:      proxy,
+
+		RewriteReferer:   boolPtr(rewriteReferer),
+		RewriteOrigin:    boolPtr(rewriteOrigin),
+		RewriteLocation:  boolPtr(rewriteLocation),
+		RewriteCookie:    boolPtr(rewriteCookie),
+		ForwardWSHeaders: boolPtr(forwardWSHeaders),
 	}
 	if err := rule.Validate(); err != nil {
 		return err
@@ -38,7 +46,7 @@ func (s *RuleService) AddRule(name, localAddr, remoteAddr, upstream, protocol, p
 	return nil
 }
 
-func (s *RuleService) UpdateRule(originalName, name, localAddr, remoteAddr, upstream, protocol, proxy string) error {
+func (s *RuleService) UpdateRule(originalName, name, localAddr, remoteAddr, upstream, protocol, proxy string, rewriteReferer, rewriteOrigin, rewriteLocation, rewriteCookie, forwardWSHeaders bool) error {
 	rule := config.Rule{
 		Name:       name,
 		LocalAddr:  localAddr,
@@ -46,6 +54,12 @@ func (s *RuleService) UpdateRule(originalName, name, localAddr, remoteAddr, upst
 		Upstream:   upstream,
 		Protocol:   protocol,
 		Proxy:      proxy,
+
+		RewriteReferer:   boolPtr(rewriteReferer),
+		RewriteOrigin:    boolPtr(rewriteOrigin),
+		RewriteLocation:  boolPtr(rewriteLocation),
+		RewriteCookie:    boolPtr(rewriteCookie),
+		ForwardWSHeaders: boolPtr(forwardWSHeaders),
 	}
 	if err := rule.Validate(); err != nil {
 		return err

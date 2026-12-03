@@ -86,6 +86,7 @@ rproxy service unregister
 - **运行时管理** — 无需重启，动态增删、暂停、恢复转发规则
 - **Web UI** — Svelte 5 图形界面，实时日志流、连接统计、规则管理
 - **系统服务** — 一条命令注册为 systemd（Linux）或 nssm（Windows）服务
+- **透明反代** — Referer/Origin/Location/Set-Cookie 自动改写，X-Forwarded-For 原样透传
 - **桌面模式** — 支持 Wails v3 原生窗口（可选）
 - **IPC 控制** — JSON-line TCP 协议，CLI 与守护进程通信
 - **插件接口** — `OnConnect` / `OnData` / `OnClose` 钩子，可扩展
@@ -274,11 +275,45 @@ CLI 通过读取 PID 文件自动发现守护进程的 IPC 地址。如果 PID �
 | `protocol` | 是 | 协议：`tcp` / `udp` / `http` / `ws` |
 | `remote_addr` | L4 必填 | 远端目标地址（TCP/UDP），如 `192.168.1.1:22`，支持域名 |
 | `upstream` | L7 必填 | 上游 URL（HTTP/WS），如 `https://example.com` 或 `wss://ws.example.com` |
+| `rewrite_referer` | HTTP/WS，默认 `true` | Referer host 与代理 host 一致时改写为上游 origin |
+| `rewrite_origin` | HTTP/WS，默认 `true` | Origin 与代理 origin 一致时改写为上游 origin |
+| `rewrite_location` | HTTP，默认 `true` | 上游 Location 改写为当前代理 origin |
+| `rewrite_cookie` | HTTP/WS，默认 `true` | Set-Cookie Domain/Secure 适配代理 origin（WS 为握手响应 Cookie） |
+| `forward_ws_headers` | WS，默认 `true` | 转发 WS 握手头并协商子协议 |
 
 **验证规则：**
 - TCP/UDP：必须指定 `remote_addr`，不能指定 `upstream`
 - HTTP/WS：必须指定 `upstream`（合法 URL + 正确 scheme），不能指定 `remote_addr`
 - `mode` 字段已废弃（忽略并打印警告）
+
+### 透明反代（HTTP/WS）
+
+每条 HTTP/WS 规则都有一组“透明反代”开关，默认全部开启，也可以在 Web UI
+的规则编辑弹窗中逐项切换。目标是让上游以为请求直接来自浏览器，让浏览器
+以为服务就部署在代理地址上：
+
+| 字段 | 默认 | 行为 |
+|------|------|------|
+| `rewrite_referer` | `true` | Referer 的 host 与访问代理时的 host 一致时，替换为上游 `scheme://host`，保留 path/query |
+| `rewrite_origin` | `true` | Origin 与代理 origin 一致时替换为上游 origin；外部 Origin 和 `null` 不改 |
+| `rewrite_location` | HTTP，`true` | 响应 Location 指向上游 host 时，改写为当前访问的 `scheme://host` |
+| `rewrite_cookie` | HTTP/WS，`true` | `Set-Cookie` 的 Domain 改为代理 host；代理是 IP/localhost 时移除 Domain；按访问协议增删 Secure（WS 为握手响应 Cookie） |
+| `forward_ws_headers` | WS，`true` | 转发客户端 WS 握手头（Cookie、Authorization、Referer、Origin 等），并转发/回显子协议 |
+
+示例：代理 `http://127.0.0.1:80` → `https://baidu.com`
+
+- 浏览器请求 `http://127.0.0.1:80/redirect?test=1`；
+- 上游收到 `Referer: https://baidu.com/...`、`Origin: https://baidu.com`；
+- 上游返回 `Location: https://baidu.com/redirect?test=1`；
+- 浏览器收到 `Location: http://127.0.0.1:80/redirect?test=1`。
+
+`X-Forwarded-For`、`X-Forwarded-Host`、`X-Forwarded-Proto`、`Forwarded`
+改为**原样透传**，不会再自动追加客户端 IP。公开 origin 由请求的 `Host`
+和连接是否 TLS 推导。
+
+> 只改写与代理/上游地址匹配的 header；外部域名（CDN、第三方 CORS）不会被
+> 改写。若 rproxy 部署在 TLS 终止代理之后，Location 的 scheme 按 rproxy
+> 实际收到的连接判断，可能显示为 `http`。
 
 ## 协议说明
 

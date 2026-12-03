@@ -26,12 +26,50 @@ type Rule struct {
 	Proxy      string   `toml:"proxy,omitempty"`
 	Plugins    []string `toml:"plugins"`
 	Enabled    *bool    `toml:"enabled,omitempty"`
+
+	// Transparent reverse-proxy options (HTTP/WS only). Nil means enabled,
+	// which preserves the "behave like a directly deployed service" default.
+	RewriteReferer   *bool `toml:"rewrite_referer,omitempty"`
+	RewriteOrigin    *bool `toml:"rewrite_origin,omitempty"`
+	RewriteLocation  *bool `toml:"rewrite_location,omitempty"`
+	RewriteCookie    *bool `toml:"rewrite_cookie,omitempty"`
+	ForwardWSHeaders *bool `toml:"forward_ws_headers,omitempty"`
 }
 
 // IsEnabled returns true if the rule is enabled. nil (absent in TOML) is
 // treated as enabled for backward compatibility.
 func (r *Rule) IsEnabled() bool {
 	return r.Enabled == nil || *r.Enabled
+}
+
+// IsRewriteReferer reports whether the Referer header should be rewritten to
+// the upstream origin. Absent means enabled.
+func (r *Rule) IsRewriteReferer() bool {
+	return r.RewriteReferer == nil || *r.RewriteReferer
+}
+
+// IsRewriteOrigin reports whether the Origin header should be rewritten to the
+// upstream origin. Absent means enabled.
+func (r *Rule) IsRewriteOrigin() bool {
+	return r.RewriteOrigin == nil || *r.RewriteOrigin
+}
+
+// IsRewriteLocation reports whether upstream Location headers should be
+// rewritten to the public proxy origin. Absent means enabled.
+func (r *Rule) IsRewriteLocation() bool {
+	return r.RewriteLocation == nil || *r.RewriteLocation
+}
+
+// IsRewriteCookie reports whether Set-Cookie Domain/Secure attributes should
+// be rewritten for the public proxy origin. Absent means enabled.
+func (r *Rule) IsRewriteCookie() bool {
+	return r.RewriteCookie == nil || *r.RewriteCookie
+}
+
+// IsForwardWSHeaders reports whether client WebSocket handshake headers should
+// be forwarded to the upstream. Absent means enabled.
+func (r *Rule) IsForwardWSHeaders() bool {
+	return r.ForwardWSHeaders == nil || *r.ForwardWSHeaders
 }
 
 type TCPConfig struct {

@@ -1,5 +1,5 @@
 import { writable } from 'svelte/store';
-import { api, onEvent, type RuleDTO } from '$lib/api';
+import { api, onEvent, type RewriteOptions, type RuleDTO } from '$lib/api';
 
 function createRulesStore() {
   const { subscribe, set, update } = writable<RuleDTO[]>([]);
@@ -13,8 +13,8 @@ function createRulesStore() {
     }
   }
 
-  async function add(name: string, localAddr: string, remoteAddr: string, upstream: string, protocol: string, proxy: string) {
-    await api.rules.add(name, localAddr, remoteAddr, upstream, protocol, proxy);
+  async function add(name: string, localAddr: string, remoteAddr: string, upstream: string, protocol: string, proxy: string, rewrite: RewriteOptions) {
+    await api.rules.add(name, localAddr, remoteAddr, upstream, protocol, proxy, rewrite);
     await fetch();
   }
 
@@ -33,8 +33,8 @@ function createRulesStore() {
     await fetch();
   }
 
-  async function edit(originalName: string, name: string, localAddr: string, remoteAddr: string, upstream: string, protocol: string, proxy: string) {
-    await api.rules.update(originalName, name, localAddr, remoteAddr, upstream, protocol, proxy);
+  async function edit(originalName: string, name: string, localAddr: string, remoteAddr: string, upstream: string, protocol: string, proxy: string, rewrite: RewriteOptions) {
+    await api.rules.update(originalName, name, localAddr, remoteAddr, upstream, protocol, proxy, rewrite);
     await fetch();
   }
 

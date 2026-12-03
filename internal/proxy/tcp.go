@@ -22,9 +22,9 @@ type TCPProxy struct {
 	KeepAliveIdle time.Duration
 	Dialer        ProxyDialer
 
-	listener  net.Listener
-	stats     ProxyStats
-	wg        sync.WaitGroup
+	listener net.Listener
+	stats    ProxyStats
+	wg       sync.WaitGroup
 }
 
 func (p *TCPProxy) ConnCount() int64 {

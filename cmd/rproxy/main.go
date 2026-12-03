@@ -98,15 +98,22 @@ var addCmd = &cobra.Command{
 		upstream, _ := cmd.Flags().GetString("upstream")
 		proxy, _ := cmd.Flags().GetString("proxy")
 
-		client := daemon.NewIPCClient(getControlAddr())
-		return client.AddRule(config.Rule{
+		rule := config.Rule{
 			Name:       args[0],
 			LocalAddr:  local,
 			RemoteAddr: remote,
 			Upstream:   upstream,
 			Protocol:   proto,
 			Proxy:      proxy,
-		})
+		}
+		rule.RewriteReferer = optionalBoolFlag(cmd, "rewrite-referer")
+		rule.RewriteOrigin = optionalBoolFlag(cmd, "rewrite-origin")
+		rule.RewriteLocation = optionalBoolFlag(cmd, "rewrite-location")
+		rule.RewriteCookie = optionalBoolFlag(cmd, "rewrite-cookie")
+		rule.ForwardWSHeaders = optionalBoolFlag(cmd, "forward-ws-headers")
+
+		client := daemon.NewIPCClient(getControlAddr())
+		return client.AddRule(rule)
 	},
 }
 
@@ -188,15 +195,22 @@ var updateCmd = &cobra.Command{
 		newName, _ := cmd.Flags().GetString("new-name")
 		proxy, _ := cmd.Flags().GetString("proxy")
 
-		client := daemon.NewIPCClient(getControlAddr())
-		return client.UpdateRule(args[0], config.Rule{
+		rule := config.Rule{
 			Name:       newName,
 			LocalAddr:  local,
 			RemoteAddr: remote,
 			Upstream:   upstream,
 			Protocol:   proto,
 			Proxy:      proxy,
-		})
+		}
+		rule.RewriteReferer = optionalBoolFlag(cmd, "rewrite-referer")
+		rule.RewriteOrigin = optionalBoolFlag(cmd, "rewrite-origin")
+		rule.RewriteLocation = optionalBoolFlag(cmd, "rewrite-location")
+		rule.RewriteCookie = optionalBoolFlag(cmd, "rewrite-cookie")
+		rule.ForwardWSHeaders = optionalBoolFlag(cmd, "forward-ws-headers")
+
+		client := daemon.NewIPCClient(getControlAddr())
+		return client.UpdateRule(args[0], rule)
 	},
 }
 
@@ -228,6 +242,11 @@ func init() {
 	addCmd.Flags().String("upstream", "", "Upstream URL (for http/ws, e.g. https://google.com)")
 	addCmd.Flags().String("proto", "tcp", "Protocol: tcp, udp, http, ws")
 	addCmd.Flags().String("proxy", "", "Proxy: empty=global, direct=no proxy, socks5://host:port=custom")
+	addCmd.Flags().Bool("rewrite-referer", true, "Rewrite Referer to the upstream origin")
+	addCmd.Flags().Bool("rewrite-origin", true, "Rewrite Origin to the upstream origin")
+	addCmd.Flags().Bool("rewrite-location", true, "Rewrite upstream Location headers to the proxy origin")
+	addCmd.Flags().Bool("rewrite-cookie", true, "Rewrite Set-Cookie Domain/Secure for the proxy origin")
+	addCmd.Flags().Bool("forward-ws-headers", true, "Forward WebSocket handshake headers")
 	addCmd.MarkFlagRequired("local")
 
 	updateCmd.Flags().String("local", "", "Local listen address")
@@ -236,6 +255,22 @@ func init() {
 	updateCmd.Flags().String("proto", "", "Protocol: tcp, udp, http, ws")
 	updateCmd.Flags().String("new-name", "", "New rule name (defaults to original)")
 	updateCmd.Flags().String("proxy", "", "Proxy: empty=global, direct=no proxy, socks5://host:port=custom")
+	updateCmd.Flags().Bool("rewrite-referer", true, "Rewrite Referer (only when explicitly set)")
+	updateCmd.Flags().Bool("rewrite-origin", true, "Rewrite Origin (only when explicitly set)")
+	updateCmd.Flags().Bool("rewrite-location", true, "Rewrite upstream Location headers (only when explicitly set)")
+	updateCmd.Flags().Bool("rewrite-cookie", true, "Rewrite Set-Cookie Domain/Secure (only when explicitly set)")
+	updateCmd.Flags().Bool("forward-ws-headers", true, "Forward WebSocket handshake headers (only when explicitly set)")
+}
+
+// optionalBoolFlag returns the flag value only when the user explicitly set
+// it. Omitted values stay nil so AddRule defaults to true and UpdateRule
+// inherits the previous rule's values.
+func optionalBoolFlag(cmd *cobra.Command, name string) *bool {
+	if !cmd.Flags().Changed(name) {
+		return nil
+	}
+	v, _ := cmd.Flags().GetBool(name)
+	return &v
 }
 
 func getControlAddr() string {

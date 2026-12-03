@@ -21,6 +21,12 @@ type IPCMessage struct {
 	Protocol   string `json:"protocol,omitempty"`
 	NewName    string `json:"new_name,omitempty"`
 	Proxy      string `json:"proxy,omitempty"`
+
+	RewriteReferer   *bool `json:"rewrite_referer,omitempty"`
+	RewriteOrigin    *bool `json:"rewrite_origin,omitempty"`
+	RewriteLocation  *bool `json:"rewrite_location,omitempty"`
+	RewriteCookie    *bool `json:"rewrite_cookie,omitempty"`
+	ForwardWSHeaders *bool `json:"forward_ws_headers,omitempty"`
 }
 
 type IPCResponse struct {
@@ -78,13 +84,18 @@ func (c *IPCClient) Ping() error {
 
 func (c *IPCClient) AddRule(rule config.Rule) error {
 	resp, err := c.Send(IPCMessage{
-		Type:       "add",
-		Name:       rule.Name,
-		LocalAddr:  rule.LocalAddr,
-		RemoteAddr: rule.RemoteAddr,
-		Upstream:   rule.Upstream,
-		Protocol:   rule.Protocol,
-		Proxy:      rule.Proxy,
+		Type:             "add",
+		Name:             rule.Name,
+		LocalAddr:        rule.LocalAddr,
+		RemoteAddr:       rule.RemoteAddr,
+		Upstream:         rule.Upstream,
+		Protocol:         rule.Protocol,
+		Proxy:            rule.Proxy,
+		RewriteReferer:   rule.RewriteReferer,
+		RewriteOrigin:    rule.RewriteOrigin,
+		RewriteLocation:  rule.RewriteLocation,
+		RewriteCookie:    rule.RewriteCookie,
+		ForwardWSHeaders: rule.ForwardWSHeaders,
 	})
 	if err != nil {
 		return err
@@ -97,14 +108,19 @@ func (c *IPCClient) AddRule(rule config.Rule) error {
 
 func (c *IPCClient) UpdateRule(originalName string, rule config.Rule) error {
 	resp, err := c.Send(IPCMessage{
-		Type:       "update",
-		Name:       originalName,
-		NewName:    rule.Name,
-		LocalAddr:  rule.LocalAddr,
-		RemoteAddr: rule.RemoteAddr,
-		Upstream:   rule.Upstream,
-		Protocol:   rule.Protocol,
-		Proxy:      rule.Proxy,
+		Type:             "update",
+		Name:             originalName,
+		NewName:          rule.Name,
+		LocalAddr:        rule.LocalAddr,
+		RemoteAddr:       rule.RemoteAddr,
+		Upstream:         rule.Upstream,
+		Protocol:         rule.Protocol,
+		Proxy:            rule.Proxy,
+		RewriteReferer:   rule.RewriteReferer,
+		RewriteOrigin:    rule.RewriteOrigin,
+		RewriteLocation:  rule.RewriteLocation,
+		RewriteCookie:    rule.RewriteCookie,
+		ForwardWSHeaders: rule.ForwardWSHeaders,
 	})
 	if err != nil {
 		return err
@@ -273,6 +289,12 @@ func (s *IPCServer) handleConn(conn net.Conn) {
 			Protocol:   msg.Protocol,
 			Proxy:      msg.Proxy,
 			Upstream:   msg.Upstream,
+
+			RewriteReferer:   msg.RewriteReferer,
+			RewriteOrigin:    msg.RewriteOrigin,
+			RewriteLocation:  msg.RewriteLocation,
+			RewriteCookie:    msg.RewriteCookie,
+			ForwardWSHeaders: msg.ForwardWSHeaders,
 		}
 		if err := s.daemon.AddRule(rule); err != nil {
 			s.writeResponse(conn, IPCResponse{Type: "error", Message: err.Error()})
@@ -353,6 +375,12 @@ func (s *IPCServer) handleConn(conn net.Conn) {
 			Protocol:   msg.Protocol,
 			Proxy:      msg.Proxy,
 			Upstream:   msg.Upstream,
+
+			RewriteReferer:   msg.RewriteReferer,
+			RewriteOrigin:    msg.RewriteOrigin,
+			RewriteLocation:  msg.RewriteLocation,
+			RewriteCookie:    msg.RewriteCookie,
+			ForwardWSHeaders: msg.ForwardWSHeaders,
 		}
 		if err := s.daemon.UpdateRule(msg.Name, rule); err != nil {
 			s.writeResponse(conn, IPCResponse{Type: "error", Message: err.Error()})

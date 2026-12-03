@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"reflect"
+	"strconv"
 	"strings"
 
 	"rproxy/internal/logger"
@@ -24,11 +25,11 @@ import (
 //
 //	RuleService:
 //	  ListRules   POST /api/RuleService/ListRules     body: []               → result: RuleDTO[]
-//	  AddRule     POST /api/RuleService/AddRule       body: [name, local, remote, upstream, protocol]
+//	  AddRule     POST /api/RuleService/AddRule       body: [name, local, remote, upstream, protocol, proxy, rewriteReferer, rewriteOrigin, rewriteLocation, rewriteCookie, forwardWSHeaders]
 //	  RemoveRule  POST /api/RuleService/RemoveRule    body: [name]
 //	  PauseRule   POST /api/RuleService/PauseRule     body: [name]
 //	  ResumeRule  POST /api/RuleService/ResumeRule    body: [name]
-//	  UpdateRule  POST /api/RuleService/UpdateRule    body: [originalName, name, localAddr, remoteAddr, upstream, protocol]
+//	  UpdateRule  POST /api/RuleService/UpdateRule    body: [originalName, name, localAddr, remoteAddr, upstream, protocol, proxy, rewriteReferer, rewriteOrigin, rewriteLocation, rewriteCookie, forwardWSHeaders]
 //
 //	StatsService:
 //	  GetStats    POST /api/StatsService/GetStats      body: []               → result: StatsSnapshot
@@ -157,10 +158,14 @@ func (ws *WebServer) dispatchRuleService(method string, args []interface{}) (int
 	case "ListRules":
 		return ws.ruleSvc.ListRules(), nil
 	case "AddRule":
-		if len(args) < 5 {
+		if len(args) < 6 {
 			return nil, nil
 		}
-		err := ws.ruleSvc.AddRule(strArg(args, 0), strArg(args, 1), strArg(args, 2), strArg(args, 3), strArg(args, 4), strArg(args, 5))
+		err := ws.ruleSvc.AddRule(
+			strArg(args, 0), strArg(args, 1), strArg(args, 2),
+			strArg(args, 3), strArg(args, 4), strArg(args, 5),
+			boolArg(args, 6), boolArg(args, 7), boolArg(args, 8), boolArg(args, 9), boolArg(args, 10),
+		)
 		return nil, err
 	case "RemoveRule":
 		if len(args) < 1 {
@@ -178,10 +183,14 @@ func (ws *WebServer) dispatchRuleService(method string, args []interface{}) (int
 		}
 		return nil, ws.ruleSvc.ResumeRule(strArg(args, 0))
 	case "UpdateRule":
-		if len(args) < 6 {
+		if len(args) < 7 {
 			return nil, nil
 		}
-		return nil, ws.ruleSvc.UpdateRule(strArg(args, 0), strArg(args, 1), strArg(args, 2), strArg(args, 3), strArg(args, 4), strArg(args, 5), strArg(args, 6))
+		return nil, ws.ruleSvc.UpdateRule(
+			strArg(args, 0), strArg(args, 1), strArg(args, 2),
+			strArg(args, 3), strArg(args, 4), strArg(args, 5), strArg(args, 6),
+			boolArg(args, 7), boolArg(args, 8), boolArg(args, 9), boolArg(args, 10), boolArg(args, 11),
+		)
 	}
 	return nil, nil
 }
@@ -230,6 +239,23 @@ func (ws *WebServer) dispatchSystemService(method string, args []interface{}) (i
 		})
 	}
 	return nil, nil
+}
+
+// boolArg safely extracts a boolean from a position in the args array.
+// Missing trailing arguments default to true, matching the rule defaults.
+func boolArg(args []interface{}, i int) bool {
+	if i >= len(args) || args[i] == nil {
+		return true
+	}
+	switch v := args[i].(type) {
+	case bool:
+		return v
+	case string:
+		if b, err := strconv.ParseBool(v); err == nil {
+			return b
+		}
+	}
+	return true
 }
 
 // strArg safely extracts a string from a position in the args array.

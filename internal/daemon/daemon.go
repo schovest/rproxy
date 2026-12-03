@@ -202,6 +202,7 @@ func (d *Daemon) addRule(rule config.Rule, preserveOrder int) error {
 			Plugins:   d.buildPluginChain(rule),
 			KeepAlive: d.cfg.HTTP.IsKeepAlive(),
 			Dialer:    dialer,
+			Rewrite:   rewriteConfigFor(rule),
 		}
 		pxy = httpProxy
 		go func() {
@@ -223,6 +224,7 @@ func (d *Daemon) addRule(rule config.Rule, preserveOrder int) error {
 			Plugins:   d.buildPluginChain(rule),
 			KeepAlive: d.cfg.WS.IsKeepAlive(),
 			Dialer:    dialer,
+			Rewrite:   rewriteConfigFor(rule),
 		}
 		pxy = wsProxy
 		go func() {
@@ -284,6 +286,14 @@ func (d *Daemon) UpdateRule(originalName string, rule config.Rule) error {
 			logger.Warnf(originalName, "close proxy for update: %v", err)
 		}
 	}
+	// Options omitted by the caller inherit the previous values (e.g. a CLI
+	// update that only changes the upstream URL).
+	rule.RewriteReferer = coalesceBool(rule.RewriteReferer, info.Rule.RewriteReferer)
+	rule.RewriteOrigin = coalesceBool(rule.RewriteOrigin, info.Rule.RewriteOrigin)
+	rule.RewriteLocation = coalesceBool(rule.RewriteLocation, info.Rule.RewriteLocation)
+	rule.RewriteCookie = coalesceBool(rule.RewriteCookie, info.Rule.RewriteCookie)
+	rule.ForwardWSHeaders = coalesceBool(rule.ForwardWSHeaders, info.Rule.ForwardWSHeaders)
+
 	prevOrder := info.Order
 	delete(d.rules, originalName)
 	d.rulesMu.Unlock()
@@ -398,18 +408,23 @@ func (d *Daemon) ListRules() []RuleInfo {
 
 // RuleDTO is a JSON-safe representation of a rule for IPC.
 type RuleDTO struct {
-	Name       string `json:"name"`
-	LocalAddr  string `json:"local_addr"`
-	RemoteAddr string `json:"remote_addr,omitempty"`
-	Upstream   string `json:"upstream,omitempty"`
-	Protocol   string `json:"protocol"`
-	Proxy      string `json:"proxy,omitempty"`
-	Enabled    bool   `json:"enabled"`
-	Active     bool   `json:"active"`
-	ConnCount  int64  `json:"conn_count"`
-	BytesIn    int64  `json:"bytes_in"`
-	BytesOut   int64  `json:"bytes_out"`
-	ConnTotal  int64  `json:"conn_total"`
+	Name             string `json:"name"`
+	LocalAddr        string `json:"local_addr"`
+	RemoteAddr       string `json:"remote_addr,omitempty"`
+	Upstream         string `json:"upstream,omitempty"`
+	Protocol         string `json:"protocol"`
+	Proxy            string `json:"proxy,omitempty"`
+	Enabled          bool   `json:"enabled"`
+	Active           bool   `json:"active"`
+	ConnCount        int64  `json:"conn_count"`
+	BytesIn          int64  `json:"bytes_in"`
+	BytesOut         int64  `json:"bytes_out"`
+	ConnTotal        int64  `json:"conn_total"`
+	RewriteReferer   bool   `json:"rewrite_referer"`
+	RewriteOrigin    bool   `json:"rewrite_origin"`
+	RewriteLocation  bool   `json:"rewrite_location"`
+	RewriteCookie    bool   `json:"rewrite_cookie"`
+	ForwardWSHeaders bool   `json:"forward_ws_headers"`
 }
 
 // ListRuleDTOs returns a JSON-safe snapshot of all active rules, sorted by
@@ -427,18 +442,23 @@ func (d *Daemon) ListRuleDTOs() []RuleDTO {
 		st := info.Proxy.Stats()
 		items = append(items, dtoWithOrder{
 			dto: RuleDTO{
-				Name:       info.Rule.Name,
-				LocalAddr:  info.Rule.LocalAddr,
-				RemoteAddr: info.Rule.RemoteAddr,
-				Protocol:   info.Rule.Protocol,
-				Proxy:      info.Rule.Proxy,
-				Upstream:   info.Rule.Upstream,
-				Enabled:    info.Rule.IsEnabled(),
-				Active:     info.Listener != nil,
-				ConnCount:  st.ConnCount,
-				BytesIn:    st.BytesIn,
-				BytesOut:   st.BytesOut,
-				ConnTotal:  st.ConnTotal,
+				Name:             info.Rule.Name,
+				LocalAddr:        info.Rule.LocalAddr,
+				RemoteAddr:       info.Rule.RemoteAddr,
+				Protocol:         info.Rule.Protocol,
+				Proxy:            info.Rule.Proxy,
+				Upstream:         info.Rule.Upstream,
+				Enabled:          info.Rule.IsEnabled(),
+				Active:           info.Listener != nil,
+				ConnCount:        st.ConnCount,
+				BytesIn:          st.BytesIn,
+				BytesOut:         st.BytesOut,
+				RewriteReferer:   info.Rule.IsRewriteReferer(),
+				RewriteOrigin:    info.Rule.IsRewriteOrigin(),
+				RewriteLocation:  info.Rule.IsRewriteLocation(),
+				RewriteCookie:    info.Rule.IsRewriteCookie(),
+				ForwardWSHeaders: info.Rule.IsForwardWSHeaders(),
+				ConnTotal:        st.ConnTotal,
 			},
 			order: info.Order,
 		})
@@ -494,12 +514,41 @@ func (d *Daemon) ExportConfig() (string, error) {
 		if info.Rule.Proxy != "" {
 			buf.WriteString(fmt.Sprintf("proxy = %q\n", info.Rule.Proxy))
 		}
+		switch info.Rule.Protocol {
+		case "http":
+			buf.WriteString(fmt.Sprintf("rewrite_referer = %v\n", info.Rule.IsRewriteReferer()))
+			buf.WriteString(fmt.Sprintf("rewrite_origin = %v\n", info.Rule.IsRewriteOrigin()))
+			buf.WriteString(fmt.Sprintf("rewrite_location = %v\n", info.Rule.IsRewriteLocation()))
+			buf.WriteString(fmt.Sprintf("rewrite_cookie = %v\n", info.Rule.IsRewriteCookie()))
+		case "ws":
+			buf.WriteString(fmt.Sprintf("rewrite_referer = %v\n", info.Rule.IsRewriteReferer()))
+			buf.WriteString(fmt.Sprintf("rewrite_origin = %v\n", info.Rule.IsRewriteOrigin()))
+			buf.WriteString(fmt.Sprintf("rewrite_cookie = %v\n", info.Rule.IsRewriteCookie()))
+			buf.WriteString(fmt.Sprintf("forward_ws_headers = %v\n", info.Rule.IsForwardWSHeaders()))
+		}
 		if !info.Rule.IsEnabled() {
 			buf.WriteString("enabled = false\n")
 		}
 		buf.WriteString("\n")
 	}
 	return buf.String(), nil
+}
+
+func rewriteConfigFor(rule config.Rule) proxy.RewriteConfig {
+	return proxy.RewriteConfig{
+		Referer:   rule.IsRewriteReferer(),
+		Origin:    rule.IsRewriteOrigin(),
+		Location:  rule.IsRewriteLocation(),
+		Cookie:    rule.IsRewriteCookie(),
+		WSHeaders: rule.IsForwardWSHeaders(),
+	}
+}
+
+func coalesceBool(update, old *bool) *bool {
+	if update != nil {
+		return update
+	}
+	return old
 }
 
 // saveConfig serializes the daemon's current rules to the TOML config file at
