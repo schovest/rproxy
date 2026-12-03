@@ -3,14 +3,16 @@ package main
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"rproxy/internal/config"
 	"rproxy/internal/daemon"
+	"rproxy/internal/ui"
 
 	"github.com/spf13/cobra"
 )
+
+const defaultConfigFile = "config.toml"
 
 var (
 	configPath  string
@@ -23,44 +25,64 @@ var (
 var rootCmd = &cobra.Command{
 	Use:               "rproxy",
 	Short:             "A reverse proxy tool for TCP, UDP, HTTP, and WebSocket forwarding",
+	Args:              cobra.NoArgs,
 	CompletionOptions: cobra.CompletionOptions{DisableDefaultCmd: true},
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return runDefault(cmd)
+	},
 }
 
 var runCmd = &cobra.Command{
 	Use:   "run",
-	Short: "Start the rproxy daemon",
+	Short: "Start the rproxy daemon, Web UI, or desktop GUI",
+	Long: `Start rproxy.
+
+Without flags, run a headless daemon controlled through the CLI/IPC protocol.
+With --webui, also serve the built-in Web UI (and the IPC/pid control
+endpoint). With --gui, open the native desktop window (desktop build only).`,
+	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		gui, _ := cmd.Flags().GetBool("gui")
+		webui, _ := cmd.Flags().GetBool("webui")
+		listen, _ := cmd.Flags().GetString("listen")
+
+		if gui && webui {
+			return fmt.Errorf("--gui and --webui cannot be used together")
+		}
+		if listen != "" && !webui && !gui {
+			return fmt.Errorf("--listen requires --webui or --gui")
+		}
+		if gui {
+			return runGUI(configPath, cmd.Flags().Changed("config"), listen)
+		}
+
 		cfg, err := config.Parse(configPath)
 		if err != nil {
 			return fmt.Errorf("parse config: %w", err)
 		}
-
-		// Override control addr if flag set
-		if controlAddr != "127.0.0.1:9527" && controlAddr != "" {
+		if cmd.Flags().Changed("control") {
 			cfg.Server.ControlAddr = controlAddr
+		}
+
+		if webui {
+			if listen == "" {
+				listen = "localhost:9528"
+			}
+			return ui.NewApp(cfg, version, configPath).Run(true, listen)
 		}
 
 		d := daemon.New(cfg, configPath)
 		if err := d.Start(); err != nil {
 			return fmt.Errorf("start daemon: %w", err)
 		}
-
-		ipc := daemon.NewIPCServer(d)
-		if err := ipc.Listen(cfg.Server.ControlAddr); err != nil {
-			return fmt.Errorf("start ipc: %w", err)
+		ctl, err := daemon.StartControl(d, cfg.Server.ControlAddr, cfg.Server.PidFile)
+		if err != nil {
+			d.Shutdown()
+			return fmt.Errorf("start control: %w", err)
 		}
-
-		// Write pid file for CLI discovery
-		if cfg.Server.PidFile != "" {
-			dir := filepath.Dir(cfg.Server.PidFile)
-			os.MkdirAll(dir, 0755)
-			content := fmt.Sprintf("%d\n%s\n", os.Getpid(), cfg.Server.ControlAddr)
-			os.WriteFile(cfg.Server.PidFile, []byte(content), 0644)
-			defer os.Remove(cfg.Server.PidFile)
-		}
+		defer ctl.Close()
 
 		d.WaitForSignal()
-		ipc.Close()
 		return nil
 	},
 }
@@ -184,10 +206,22 @@ func init() {
 	rootCmd.Version = shortVer
 	rootCmd.SetVersionTemplate("{{.Version}}\n")
 
-	rootCmd.AddCommand(runCmd, addCmd, removeCmd, listCmd, statusCmd, updateCmd, versionCmd)
+	rootCmd.AddCommand(
+		runCmd,
+		addCmd,
+		removeCmd,
+		listCmd,
+		statusCmd,
+		updateCmd,
+		newServiceCmd(),
+		versionCmd,
+	)
 
-	runCmd.Flags().StringVarP(&configPath, "config", "c", "config.toml", "Config file path")
+	runCmd.Flags().StringVarP(&configPath, "config", "c", defaultConfigFile, "Config file path")
 	runCmd.Flags().StringVar(&controlAddr, "control", "", "Control address override")
+	runCmd.Flags().Bool("webui", false, "Also serve the built-in Web UI (with IPC control and pid file)")
+	runCmd.Flags().String("listen", "", "Web UI listen address (default localhost:9528)")
+	runCmd.Flags().Bool("gui", false, "Start the native desktop GUI (desktop build only)")
 
 	addCmd.Flags().String("local", "", "Local listen address (required)")
 	addCmd.Flags().String("remote", "", "Remote target address")

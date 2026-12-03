@@ -5,6 +5,35 @@ All notable changes to rproxy are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `rproxy service` 子命令：`register`（别名 `install`）、`unregister`
+  （别名 `uninstall`）、`status`。Linux 使用 systemd，Windows 使用 nssm；
+  支持 `--user`、`--name`、`--config`、`--bin`、`--listen`、`--force`、
+  `--no-start`、`--dry-run`、`--nssm`。
+- systemd unit 默认执行 `rproxy run --webui`，并带 `Restart=on-failure`、
+  `RestartSec=3`、`LimitNOFILE=65535`；Windows nssm 服务同样默认带 Web UI。
+- `rproxy run` 新增 `--webui`、`--listen`、`--gui` 参数。
+- `--webui` 模式现在同时启动 IPC 控制和 PID 文件，CLI 可以直接管理该进程。
+- 新增 `internal/service` 包（systemd/nssm 后端、unit 渲染、dry-run）和
+  `daemon.StartControl`；PID 文件改为 tmp+rename 原子写入，不再跟随符号链接。
+- 新增 `docs/superpowers/specs/2026-12-03-service-cli-design.md` 与对应计划。
+
+### Changed
+
+- `rproxy ui` 子命令移除，改用 `rproxy run --webui`。
+- server 与 desktop 构建统一使用同一套 Cobra CLI；desktop 二进制无参数
+  启动时仍打开 GUI，`run --gui` 在 server 构建中会给出明确提示。
+- `--listen` 默认值统一为 `localhost:9528`（此前 desktop 二进制的
+  web-only 分支默认为 `0.0.0.0:9528`）。
+- Makefile `run-web` 目标改用 `run --webui`。
+
+### Removed
+
+- `rproxy ui` 子命令及其 `--web-only` 文档残留。
+
 ## [1.3.0] - 2026-05-26
 
 ### Added

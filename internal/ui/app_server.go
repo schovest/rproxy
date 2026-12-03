@@ -19,6 +19,15 @@ func (a *App) Run(webOnly bool, listenAddr string) error {
 		return fmt.Errorf("start daemon: %w", err)
 	}
 
+	// The Web UI mode is still a daemon: expose the IPC control endpoint and
+	// pid file so CLI commands work against it.
+	ctl, err := daemon.StartControl(a.daemon, a.cfg.Server.ControlAddr, a.cfg.Server.PidFile)
+	if err != nil {
+		a.daemon.Shutdown()
+		return fmt.Errorf("start control: %w", err)
+	}
+	defer ctl.Close()
+
 	// In server mode (no Wails), just start the HTTP server
 	addr := listenAddr
 	if addr == "" {

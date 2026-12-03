@@ -431,7 +431,7 @@ func (d *Daemon) ListRuleDTOs() []RuleDTO {
 				LocalAddr:  info.Rule.LocalAddr,
 				RemoteAddr: info.Rule.RemoteAddr,
 				Protocol:   info.Rule.Protocol,
-			Proxy:      info.Rule.Proxy,
+				Proxy:      info.Rule.Proxy,
 				Upstream:   info.Rule.Upstream,
 				Enabled:    info.Rule.IsEnabled(),
 				Active:     info.Listener != nil,

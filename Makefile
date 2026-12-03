@@ -210,7 +210,7 @@ build-frontend:
 
 ## Run web UI server
 run-web: build-server
-	$(BUILD_DIR)/$(BINARY) ui --listen 0.0.0.0:9528
+	$(BUILD_DIR)/$(BINARY) run --webui --listen 0.0.0.0:9528
 
 ## Remove all build artifacts, frontend output and caches
 clean:

@@ -271,7 +271,7 @@ func (s *IPCServer) handleConn(conn net.Conn) {
 			LocalAddr:  msg.LocalAddr,
 			RemoteAddr: msg.RemoteAddr,
 			Protocol:   msg.Protocol,
-				Proxy:      msg.Proxy,
+			Proxy:      msg.Proxy,
 			Upstream:   msg.Upstream,
 		}
 		if err := s.daemon.AddRule(rule); err != nil {
@@ -351,7 +351,7 @@ func (s *IPCServer) handleConn(conn net.Conn) {
 			LocalAddr:  msg.LocalAddr,
 			RemoteAddr: msg.RemoteAddr,
 			Protocol:   msg.Protocol,
-				Proxy:      msg.Proxy,
+			Proxy:      msg.Proxy,
 			Upstream:   msg.Upstream,
 		}
 		if err := s.daemon.UpdateRule(msg.Name, rule); err != nil {

@@ -36,6 +36,48 @@ chmod +x rproxy
 sudo mv rproxy /usr/local/bin/
 ```
 
+### 注册为系统服务
+
+Linux（systemd）：
+
+```bash
+sudo rproxy service register -c /etc/rproxy/config.toml
+# 用户级服务（无需 sudo）
+rproxy service register --user -c ~/.config/rproxy/config.toml
+```
+
+该命令会生成 systemd unit（默认执行 `rproxy run --webui`），
+然后 `daemon-reload`、`enable` 并启动服务。后续管理：
+
+```bash
+sudo rproxy service status
+sudo rproxy service unregister
+```
+
+常用参数：
+
+| 参数 | 说明 |
+|------|------|
+| `--listen ADDR` | Web UI 监听地址，默认 `localhost:9528` |
+| `--no-start` | 只 enable，不立即启动 |
+| `--force` | 覆盖内容不同的已有 unit |
+| `--dry-run` | 打印 unit 和将执行的命令，不做任何修改 |
+| `--name NAME` | 服务名，默认 `rproxy` |
+
+> `service` 系列只管理系统服务定义，不会复制二进制或创建配置文件。
+> 请先确认配置文件和二进制位于目标路径。systemd 作用域默认配置为
+> `/etc/rproxy/config.toml`，用户作用域为
+> `~/.config/rproxy/config.toml`。
+
+Windows（nssm）需要先把 `nssm.exe` 加入 PATH、放到 `rproxy.exe` 同目录，
+或通过 `--nssm PATH` 指定，然后以管理员身份运行：
+
+```powershell
+rproxy service register --config C:\ProgramData\rproxy\config.toml
+rproxy service status
+rproxy service unregister
+```
+
 ---
 
 ## 功能特性
@@ -43,6 +85,7 @@ sudo mv rproxy /usr/local/bin/
 - **四协议支持** — TCP/UDP (L4 透传) + HTTP/WS (L7 反向代理)
 - **运行时管理** — 无需重启，动态增删、暂停、恢复转发规则
 - **Web UI** — Svelte 5 图形界面，实时日志流、连接统计、规则管理
+- **系统服务** — 一条命令注册为 systemd（Linux）或 nssm（Windows）服务
 - **桌面模式** — 支持 Wails v3 原生窗口（可选）
 - **IPC 控制** — JSON-line TCP 协议，CLI 与守护进程通信
 - **插件接口** — `OnConnect` / `OnData` / `OnClose` 钩子，可扩展
@@ -154,19 +197,24 @@ upstream = "wss://echo.example.com/ws"
 protocol = "ws"
 ```
 
-### 2. 启动守护进程
+### 2. 启动
 
 ```bash
+# 纯 CLI 守护进程（IPC 控制，无 Web UI）
 ./rproxy run -c config.toml
+
+# 守护进程 + Web UI（同时开启 IPC 控制与 PID 文件）
+./rproxy run --webui --listen 0.0.0.0:9528 -c config.toml
+
+# 桌面窗口（仅 desktop 构建）
+./rproxy run --gui -c config.toml
 ```
 
-输出：
+守护进程在前台运行，监听配置中的本地端口和 IPC 控制端口；`--webui`
+模式还会在 `--listen`（默认 `localhost:9528`）提供 Web UI。按 `Ctrl+C`
+发送 SIGINT 优雅关闭。
 
-```
-rproxy daemon started, control: 0.0.0.0:9527
-```
-
-守护进程会在前台运行，监听所有配置的本地端口和 IPC 控制端口。按 `Ctrl+C` 发送 SIGINT 优雅关闭。
+> `--webui` 与 `--gui` 互斥；`--listen` 需要配合 `--webui` 或 `--gui` 使用。
 
 ### 3. CLI 命令
 
@@ -191,14 +239,14 @@ rproxy daemon started, control: 0.0.0.0:9527
 
 CLI 通过读取 PID 文件自动发现守护进程的 IPC 地址。如果 PID 文件不可用，默认连接 `127.0.0.1:9527`。
 
-### 4. 启动 Web UI
+### 4. 启动 Web UI / 桌面模式
 
 ```bash
-# Web 模式（浏览器访问）
-./rproxy ui --web-only --listen 0.0.0.0:9528 -c config.toml
+# 浏览器访问（守护进程 + Web UI）
+./rproxy run --webui --listen 0.0.0.0:9528 -c config.toml
 
-# 桌面模式（原生窗口，需 Wails 构建）
-./rproxy ui -c config.toml
+# 原生窗口（需 desktop 构建：go build -tags desktop）
+./rproxy run --gui -c config.toml
 ```
 
 浏览器打开 `http://<host>:9528` 即可使用 Web UI，包含：
@@ -215,7 +263,7 @@ CLI 通过读取 PID 文件自动发现守护进程的 IPC 地址。如果 PID �
 | 字段 | 默认值 | 说明 |
 |------|--------|------|
 | `control_addr` | `127.0.0.1:9527` | IPC 控制地址，CLI 和 UI 通过此地址与守护进程通信 |
-| `pid_file` | 空 | PID 文件路径，写入进程 PID 和控制地址，用于 CLI 自动发现 |
+| `pid_file` | `/tmp/rproxy.pid` | PID 文件路径，写入进程 PID 和控制地址，用于 CLI 自动发现 |
 
 ### `[[rules]]` 段
 
@@ -332,12 +380,20 @@ curl -X POST http://localhost:9528/api/rules/remove \
 
 ```
 rproxy/
-├── cmd/rproxy/main.go           # CLI 入口（Cobra 命令）
+├── cmd/rproxy/
+│   ├── main.go                  # 统一 CLI 入口（run/add/service/...）
+│   ├── service.go               # service register/unregister/status
+│   ├── desktop_run.go           # run --gui（desktop 构建）
+│   └── server_run.go            # GUI 模式提示（server 构建）
 ├── internal/
 │   ├── config/config.go         # TOML 配置解析与规则验证
 │   ├── daemon/
 │   │   ├── daemon.go            # 核心运行时：规则生命周期、统计、插件
+│   │   ├── control.go           # IPC + PID 文件生命周期
 │   │   └── ipc.go               # IPC 服务端/客户端（JSON-line TCP）
+│   ├── service/                 # 系统服务管理
+│   │   ├── systemd.go           # Linux systemd
+│   │   └── nssm.go              # Windows nssm
 │   ├── logger/
 │   │   ├── logger.go            # 分级日志器
 │   │   └── ring.go              # 环形缓冲区 + 发布/订阅

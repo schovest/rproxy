@@ -33,11 +33,12 @@ rproxy is a **multi-protocol reverse proxy** supporting TCP, UDP, HTTP, and WebS
 ## 3. Directory Map
 
 ```
-cmd/rproxy/              CLI entry (Cobra)
-  main.go                Root command + add/remove/list/status/update subcommands
-  cli_server.go          run() for server mode (!desktop build tag)
-  cli_desktop.go         run() for desktop mode (desktop build tag)
-  main_server.go         Server-mode main (no Wails import)
+cmd/rproxy/              CLI entry (Cobra, unified for server + desktop builds)
+  main.go                Root command + run/add/remove/list/status/update
+  service.go             service register/unregister/status (systemd/nssm)
+  main_entry.go          main() used by both build variants
+  desktop_run.go         runGUI + runDefault for the desktop build
+  server_run.go          GUI-unavailable stub + help for the server build
 
 internal/
   config/
@@ -48,7 +49,13 @@ internal/
     daemon.go            Daemon (core runtime): Start/Shutdown, addRule, AddRule/RemoveRule/
                          UpdateRule/PauseRule/ResumeRule, ListRules, ExportConfig, saveConfig,
                          SetProxyConfig, Cfg()
+    control.go           StartControl: IPC listener + atomic PID file for a running daemon
     ipc.go               IPCMessage, IPCResponse, IPCClient (CLI→daemon), IPCServer (daemon listener)
+  service/
+    service.go           Manager interface, Scope/Target, Runner, path defaults, atomic writes
+    systemd.go           Linux systemd backend (unit rendering, register/unregister/status)
+    nssm.go              Windows nssm backend
+    manager_*.go         OS selection (linux/windows/other)
   proxy/
     dialer.go            ProxyDialer interface, NewProxyDialer, ResolveProxyDialer, dialContext
     dialer_socks5.go     SOCKS5 dialer (golang.org/x/net/proxy)
@@ -103,7 +110,7 @@ Makefile                 Build, test, cross-compile targets
 CHANGELOG.md             Keep a Changelog format
 ```
 
-Layer dependency: `cmd → config/daemon/ui → proxy → plugin`. `logger` has no internal deps. `ui` depends on `daemon` and `logger`.
+Layer dependency: `cmd → config/daemon/ui → proxy → plugin`; `cmd → service` (stdlib only). `logger` has no internal deps. `ui` depends on `daemon` and `logger`.
 
 ---
 
@@ -208,10 +215,8 @@ plugins = []                      # plugin names from daemon registry
 
 ```
 cmd → config → daemon → proxy → plugin
-                    ↓
-                  ui (also depends on daemon + logger)
-                    ↓
-               logger (no internal deps)
+  ├─→ ui      (also depends on daemon + logger)
+  └─→ service (stdlib only: systemd/nssm CLI wrappers)
 ```
 
 ### Proxy Interface
@@ -276,16 +281,33 @@ JSON-line over TCP. `IPCServer` listens on `control_addr`, one JSON message per 
 
 Message types: `ping`, `add`, `remove`, `list`, `status`, `pause`, `resume`, `stats`, `update`.
 
+### Service Management
+
+`internal/service` exposes a `Manager` interface with `Register`, `Unregister`, and
+`Status`. Platform selection is build-tagged: systemd on Linux, nssm on Windows,
+unsupported elsewhere. Registration only writes the service definition and calls
+the service manager; it never copies the binary or creates a config file.
+
+- Systemd units run `<binary> run --webui --config <config> --listen <addr>`.
+- `--user` produces a systemd user unit under `$XDG_CONFIG_HOME/systemd/user`.
+- The `Runner` interface is the test seam; tests inject a fake runner plus a temp
+  unit directory, so no real systemd/nssm state is touched.
+
 ### Web UI Architecture
 
-Two modes, same Svelte app:
+Single Svelte app, three run modes through the unified Cobra CLI:
 
-| Mode | Build Tag | Server | Window |
-|------|-----------|--------|--------|
-| Server | `!desktop` (default) | `http.ListenAndServe` on `:9528` | Browser |
-| Desktop | `desktop` | Same HTTP server | Wails v3 native window → embedded browser |
+| Mode | Command | Build | HTTP | Window |
+|------|---------|-------|------|--------|
+| Headless daemon | `run` | both | none (IPC only) | none |
+| Web UI | `run --webui` | both | `--listen` (default `localhost:9528`) | browser |
+| Desktop | `run --gui` | `desktop` only | internal `127.0.0.1:9529`, optional `--listen` | Wails v3 native window |
 
-Both modes: API served at `/api/*`, WebSocket at `/ws`, frontend at `/`. The frontend uses `callBinding` which tries Wails bindings first, falls back to HTTP POST.
+Running the desktop binary without a subcommand opens the GUI. `run --webui`
+is a full daemon: it starts the IPC control server and writes `server.pid_file`
+so CLI commands work against it.
+
+All web modes serve the API at `/api/*`, WebSocket at `/ws`, frontend at `/`. The frontend uses `callBinding` which tries Wails bindings first, falls back to HTTP POST.
 
 **API Protocol:** POST `/api/{Service}/{Method}`, body = JSON array of positional args, response = `{"result": <value>}` on success or `{"error": "<message>"}` on failure.
 
@@ -309,7 +331,8 @@ Missing step 3 is the most common bug — the method compiles but requests retur
 6. **Frontend API** (`frontend/src/lib/api.ts`): Add to `RuleDTO`, add `api.*` method
 7. **Frontend stores** (`frontend/src/lib/stores/`): Wire new API methods
 8. **Frontend UI** (`frontend/src/routes/`, `components/`): Add form fields, display columns
-9. **CLI** (`cmd/rproxy/main.go`): Add flags, wire into IPC calls
+9. **CLI** (`cmd/rproxy/main.go`): Add flags, wire into IPC calls. Service-related
+   flags live in `cmd/rproxy/service.go` and the `internal/service` package
 10. **Config example** (`config.example.toml`): Add annotated example
 11. **Tests**: config parsing, daemon behavior, proxy integration
 12. **Docs**: Update CHANGELOG.md, bump version

@@ -91,10 +91,18 @@ func (a *App) Run(webOnly bool, listenAddr string) error {
 	go a.startAPIServer(internalAddr, internalReady)
 
 	if webOnly {
-		// Server-only mode via desktop binary: no window, just HTTP
+		// Server-only mode via desktop binary: no window, just HTTP. Like the
+		// plain Web UI mode, this is a full daemon with IPC control.
+		ctl, err := daemon.StartControl(a.daemon, a.cfg.Server.ControlAddr, a.cfg.Server.PidFile)
+		if err != nil {
+			a.daemon.Shutdown()
+			return fmt.Errorf("start control: %w", err)
+		}
+		defer ctl.Close()
+
 		externalAddr := listenAddr
 		if externalAddr == "" {
-			externalAddr = "0.0.0.0:9528"
+			externalAddr = "localhost:9528"
 		}
 		<-internalReady
 		go a.startAPIServer(externalAddr, nil)
