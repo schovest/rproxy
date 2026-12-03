@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-04
+
 ### Added
 
 - 透明反代（HTTP/WS）：每条规则新增 `rewrite_referer`、`rewrite_origin`、
@@ -33,6 +35,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - 新增 `internal/service` 包（systemd/nssm 后端、unit 渲染、dry-run）和
   `daemon.StartControl`；PID 文件改为 tmp+rename 原子写入，不再跟随符号链接。
 - 新增透明反代与 service CLI 的设计/计划文档。
+- 新增远程安装/升级脚本 `scripts/install.sh`，可从 GitHub Release 下载并安装。
+- 新增 MIT License 文件。
 
 ### Changed
 
@@ -47,6 +51,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `--listen` 默认值统一为 `localhost:9528`（此前 desktop 二进制的
   web-only 分支默认为 `0.0.0.0:9528`）。
 - Makefile `run-web` 目标改用 `run --webui`。
+- README 增加安装/升级说明、项目徽章和许可证说明。
 
 ### Fixed
 
@@ -56,6 +61,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 
 - `rproxy ui` 子命令及其 `--web-only` 文档残留。
+
+## [1.3.1] - 2026-07-11
+
+### Added
+
+- GitHub Actions 发布工作流：推送 `v*.*.*` tag 自动构建
+  Linux/Windows/macOS server 与 Windows/macOS desktop，生成校验和并创建
+  GitHub Release。
 
 ## [1.3.0] - 2026-05-26
 
