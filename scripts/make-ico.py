@@ -49,7 +49,7 @@ def bmp_frame(bgra: bytes, size: int) -> bytes:
         1,             # biPlanes
         32,            # biBitCount
         0,             # biCompression (BI_RGB)
-        len(xor) + len(and_mask),  # biSizeImage
+        len(xor),      # biSizeImage: the XOR bitmap only; the AND mask follows
         0, 0, 0, 0,    # px/m, colors
     )
     return header + bytes(xor) + and_mask
