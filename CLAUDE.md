@@ -41,6 +41,8 @@ cmd/rproxy/              CLI entry (Cobra, unified for server + desktop builds)
   server_run.go          GUI-unavailable stub + help for the server build
 
 internal/
+  brand/
+    icon.png             256px app icon embedded for the Wails window
   config/
     config.go            Config, ServerConfig, Rule, ProxyConfig, TCPConfig, HTTPConfig, WSConfig
                          Parse(path), ParseString(content), Rule.Validate()
@@ -106,6 +108,14 @@ frontend/
   package.json
   vite.config.ts
 
+assets/logo/             Brand source: rproxy.svg master, PNG set, .ico, .icns
+scripts/
+  gen-icons.sh           SVG → PNG/ICO/ICNS generator (ImageMagick + python3)
+  make-ico.py            ICO packer (BMP frames ≤64px, PNG frames 128/256px)
+  make-icns.py           ICNS packer (PNG payloads, includes @2x)
+  make-app-bundle.sh     Wraps a desktop binary in a macOS .app
+  install.sh             Remote install/upgrade script
+
 config.example.toml      Annotated example config
 Makefile                 Build, test, cross-compile targets
 CHANGELOG.md             Keep a Changelog format
@@ -124,6 +134,11 @@ make build-server         # server only (tag: server, no Wails dependency)
 make build-desktop        # desktop only (tag: desktop, requires webkitgtk/macOS SDK)
 make build-frontend       # npm build + copy to internal/ui/frontend/dist/
 make test                 # go test -count=1 ./...
+
+# Brand assets
+make icons                # SVG → PNG/ICO/ICNS + internal/brand + frontend/public
+make winres               # ICO → cmd/rproxy/rsrc_windows_{amd64,arm64}.syso
+make darwin-app           # wrap desktop binaries in macOS .app (run on macOS)
 make test-race            # go test -race -count=1 ./...
 make vet                  # go vet ./...
 make clean                # rm -rf build/ frontend/dist internal/ui/frontend/dist
@@ -146,6 +161,11 @@ cd frontend && npm run dev      # Vite dev server on :5173
 cd frontend && npm run build    # production build
 npx svelte-check                # type check
 ```
+
+**Windows resources:** `cmd/rproxy/rsrc_windows_{amd64,arm64}.syso` embed the
+app icon (7 sizes) and VERSIONINFO. They are committed and linked automatically
+for `GOOS=windows`; regenerate with `make winres` after changing the `.ico`.
+The release workflow reruns `make winres` so the version matches the tag.
 
 **LDFLAGS:** Version injected via `-X main.version=$(git describe --tags --dirty)`. Tagging (`git tag -a vX.Y.Z`) + `make build` auto-bakes the version.
 

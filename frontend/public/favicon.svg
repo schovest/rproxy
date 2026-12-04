@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="rproxy">
+  <title>rproxy</title>
+  <defs>
+    <linearGradient id="rproxy-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4338ca"/>
+      <stop offset="0.5" stop-color="#6366f1"/>
+      <stop offset="1" stop-color="#22d3ee"/>
+    </linearGradient>
+    <linearGradient id="rproxy-sheen" x1="0" y1="0" x2="0.55" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.18"/>
+      <stop offset="0.62" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="rproxy-glyph" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#e0e7ff"/>
+    </linearGradient>
+    <filter id="rproxy-lift" x="-12%" y="-12%" width="124%" height="124%">
+      <feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#1e1b4b" flood-opacity="0.18"/>
+    </filter>
+  </defs>
+
+  <!-- Tile -->
+  <rect width="1024" height="1024" rx="232" fill="url(#rproxy-bg)"/>
+  <rect width="1024" height="1024" rx="232" fill="url(#rproxy-sheen)"/>
+
+  <!-- Monogram: a routed "r" moving forward -->
+  <path d="M 285 736 V 220 Q 285 180 325 180 H 689 Q 745 180 745 236 V 324 Q 745 380 689 380 H 525 Q 445 380 445 460 V 736 Q 445 830 365 830 Q 285 830 285 736 Z"
+        fill="url(#rproxy-glyph)" filter="url(#rproxy-lift)"/>
+
+  <!-- Hairline keeps the tile crisp on light backgrounds -->
+  <rect x="2" y="2" width="1020" height="1020" rx="230" fill="none" stroke="#ffffff" stroke-opacity="0.12" stroke-width="4"/>
+</svg>

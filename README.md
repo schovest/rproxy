@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo/rproxy.svg" width="104" height="104" alt="rproxy logo">
+</p>
+
 # rproxy
 
 跨平台反向代理工具，支持 TCP、UDP、HTTP、WebSocket 四种协议转发。单二进制、零依赖，带 CLI 和 Web UI。
@@ -30,6 +34,11 @@ curl -fsSL https://raw.githubusercontent.com/schovest/rproxy/main/scripts/instal
 | `rproxy-darwin-arm64` | macOS Apple Silicon |
 | `rproxy-windows-amd64.exe` | Windows x86_64 |
 | `rproxy-windows-arm64.exe` | Windows ARM64 |
+| `rproxy-darwin-amd64.app.zip` | macOS Intel 桌面应用 |
+| `rproxy-darwin-arm64.app.zip` | macOS Apple Silicon 桌面应用 |
+
+macOS 桌面版为未签名的 `.app`，首次启动请右键 →「打开」。Windows 与 macOS
+的桌面程序都内嵌了 rproxy 图标。
 
 ```bash
 chmod +x rproxy
@@ -421,6 +430,7 @@ rproxy/
 │   ├── desktop_run.go           # run --gui（desktop 构建）
 │   └── server_run.go            # GUI 模式提示（server 构建）
 ├── internal/
+│   ├── brand/icon.png           # 应用图标（嵌入二进制）
 │   ├── config/config.go         # TOML 配置解析与规则验证
 │   ├── daemon/
 │   │   ├── daemon.go            # 核心运行时：规则生命周期、统计、插件
@@ -458,6 +468,7 @@ rproxy/
 │   │   └── routes/              # 页面组件
 │   ├── package.json
 │   └── vite.config.ts
+├── assets/logo/                 # Logo 源文件、ICO/ICNS 与 PNG 图标
 ├── config.example.toml          # 示例配置
 ├── Makefile                     # 构建脚本
 ├── go.mod
@@ -497,6 +508,10 @@ rproxy/
 | `make test-race` | 竞态检测测试 |
 | `make vet` | 静态分析 |
 | `make build-frontend` | 构建前端资源 |
+| `make install` | 安装二进制、hicolor 图标与 .desktop（Linux） |
+| `make darwin-app` | 把桌面二进制打包为 macOS `.app`（需在 macOS 上执行） |
+| `make icons` | 从 `assets/logo/rproxy.svg` 重新生成全部图标 |
+| `make winres` | 重新生成 Windows `.syso`（图标 + 版本信息） |
 | `make build-ui` | Wails 桌面模式构建 |
 | `make build-ui-server` | Wails Web 模式构建 |
 | `make dev-ui` | Wails 桌面开发模式 |

@@ -32,6 +32,9 @@ jobs:
       - name: Build frontend
         run: make build-frontend
 
+      - name: Generate Windows icon/version resources
+        run: make winres
+
       - name: Build server binaries (Linux / Windows / macOS)
         run: make linux-server darwin-server windows-server
 
@@ -68,7 +71,15 @@ jobs:
         run: make build-frontend
 
       - name: Build macOS desktop binaries (amd64 + arm64)
-        run: make darwin-desktop
+        run: make darwin-desktop darwin-app
+
+      - name: Package .app bundles
+        run: |
+          cd build
+          for arch in amd64 arm64; do
+            ditto -c -k --keepParent "rproxy-darwin-$arch.app" "rproxy-darwin-$arch.app.zip"
+            rm -rf "rproxy-darwin-$arch.app"
+          done
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4

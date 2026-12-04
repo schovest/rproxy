@@ -22,6 +22,7 @@
 
 <nav class="sidebar">
   <div class="sidebar-header">
+    <img class="sidebar-logo" src="/logo.svg" alt="" width="30" height="30" />
     <h1 class="sidebar-title">rproxy</h1>
   </div>
   <ul class="sidebar-nav">
@@ -53,7 +54,8 @@
     background: var(--sidebar-bg);
     flex-shrink: 0;
   }
-  .sidebar-header { padding: 20px 16px; }
+  .sidebar-header { padding: 18px 16px; display: flex; align-items: center; gap: 10px; }
+  .sidebar-logo { width: 30px; height: 30px; display: block; }
   .sidebar-title { font-size: 1.25rem; font-weight: 700; color: var(--text); margin: 0; }
   .sidebar-nav { list-style: none; padding: 0; margin: 0; flex: 1; }
   .sidebar-item {

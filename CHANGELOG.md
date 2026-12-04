@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- 品牌 Logo：定制的几何 "r" 单体标（靛蓝 → 青色渐变），源文件为
+  `assets/logo/rproxy.svg`，并提供 `rproxy-mark.svg` 与 16–1024px PNG。
+- 全平台应用图标：Windows `.exe` 通过 `.syso` 资源内嵌 7 个尺寸（含 256px）
+  与版本信息；macOS 生成带 `.icns` 和 `Info.plist` 的 `rproxy.app`；Linux
+  安装 hicolor 图标，`.desktop` 使用 `Icon=rproxy` 与 `StartupWMClass=rproxy`。
+- `internal/brand` 包，嵌入 256px 图标供 Wails 窗口和关于框使用；
+  `Linux.ProgramName = "rproxy"` 让桌面环境按 rproxy 图标归组窗口。
+- Web UI 新增 favicon（SVG + ICO 回退）和侧边栏 Logo。
+- `make icons`（从 SVG 重建 PNG/ICO/ICNS）、`make winres`（重建 Windows
+  `.syso`）、`make darwin-app`（打包 macOS `.app`）；`make install` 现在
+  安装图标与桌面条目。
+- macOS 发布产物新增 `rproxy-darwin-amd64.app.zip` 和
+  `rproxy-darwin-arm64.app.zip`。
+
 ## [1.4.0] - 2026-12-04
 
 ### Added

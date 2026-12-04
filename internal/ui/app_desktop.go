@@ -13,6 +13,7 @@ import (
 	"runtime/debug"
 	"syscall"
 
+	"rproxy/internal/brand"
 	"rproxy/internal/daemon"
 	"rproxy/internal/logger"
 
@@ -121,7 +122,12 @@ func (a *App) Run(webOnly bool, listenAddr string) error {
 
 	// Desktop mode: open native window pointing to internal HTTP server
 	opts := application.Options{
-		Name: "rproxy",
+		Name:        "rproxy",
+		Description: "Multi-protocol reverse proxy",
+		Icon:        brand.IconPNG,
+		// Keep the WM_CLASS in sync with the installed .desktop entry so
+		// desktop environments group the window under the rproxy icon.
+		Linux: application.LinuxOptions{ProgramName: "rproxy"},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(getAssets()),
 		},

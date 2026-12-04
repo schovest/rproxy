@@ -2,6 +2,7 @@
 BINARY   := rproxy
 MAIN     := ./cmd/rproxy
 BUILD_DIR := build
+ICON_DIR  := assets/logo
 
 # Auto-detect host OS / Arch for default build
 HOST_OS   := $(shell go env GOOS)
@@ -12,6 +13,9 @@ VERSION    ?= $(shell git describe --tags --dirty --always 2>/dev/null || echo d
 COMMIT     ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 BUILD_DATE ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 LDFLAGS    := -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.buildDate=$(BUILD_DATE)
+
+# Dotted numeric version for Windows VERSIONINFO and the macOS Info.plist
+APP_VERSION := $(shell printf '%s' '$(VERSION)' | sed -E 's/^v//' | grep -Eo '^[0-9]+\.[0-9]+\.[0-9]+' || echo 0.0.0)
 
 # Install prefix
 PREFIX   ?= /usr/local
@@ -24,6 +28,8 @@ PREFIX   ?= /usr/local
         windows-desktop windows-amd64-desktop windows-arm64-desktop \
         windows-desktop-debug windows-amd64-desktop-debug windows-arm64-desktop-debug \
         darwin darwin-server darwin-amd64-server darwin-arm64-server \
+        darwin-app darwin-amd64-app darwin-arm64-app \
+        icons winres \
         test test-race vet clean help run-web build-frontend
 
 # Default: build both server + desktop
@@ -42,26 +48,39 @@ build-desktop: build-frontend
 	@mkdir -p $(BUILD_DIR)
 	GOOS=$(HOST_OS) GOARCH=$(HOST_ARCH) go build -tags "desktop" -ldflags "$(LDFLAGS)" -o $(BUILD_DIR)/rproxy-desktop $(MAIN)
 
-## Install rproxy and rproxy-desktop to PREFIX, create .desktop file
+## Install binaries, hicolor icons and the .desktop entry under PREFIX
 install: build
 	install -d $(DESTDIR)$(PREFIX)/bin
 	install -m 755 $(BUILD_DIR)/$(BINARY) $(DESTDIR)$(PREFIX)/bin/$(BINARY)
 	install -m 755 $(BUILD_DIR)/rproxy-desktop $(DESTDIR)$(PREFIX)/bin/rproxy-desktop
+	@for size in 16 24 32 48 64 128 256 512; do \
+		install -d $(DESTDIR)$(PREFIX)/share/icons/hicolor/$${size}x$${size}/apps; \
+		install -m 644 $(ICON_DIR)/rproxy-$$size.png \
+			$(DESTDIR)$(PREFIX)/share/icons/hicolor/$${size}x$${size}/apps/rproxy.png; \
+	done
+	install -d $(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps
+	install -m 644 $(ICON_DIR)/rproxy.svg $(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/rproxy.svg
 	install -d $(DESTDIR)$(PREFIX)/share/applications
 	echo '[Desktop Entry]'                                                  > $(DESTDIR)$(PREFIX)/share/applications/rproxy.desktop
 	echo 'Type=Application'                                                >> $(DESTDIR)$(PREFIX)/share/applications/rproxy.desktop
 	echo 'Name=rproxy'                                                     >> $(DESTDIR)$(PREFIX)/share/applications/rproxy.desktop
 	echo 'Comment=Reverse proxy with native UI'                            >> $(DESTDIR)$(PREFIX)/share/applications/rproxy.desktop
 	echo 'Exec=$(PREFIX)/bin/rproxy-desktop'                               >> $(DESTDIR)$(PREFIX)/share/applications/rproxy.desktop
-	echo 'Icon=utilities-terminal'                                         >> $(DESTDIR)$(PREFIX)/share/applications/rproxy.desktop
+	echo 'Icon=rproxy'                                                     >> $(DESTDIR)$(PREFIX)/share/applications/rproxy.desktop
+	echo 'StartupWMClass=rproxy'                                           >> $(DESTDIR)$(PREFIX)/share/applications/rproxy.desktop
 	echo 'Categories=Network;System;'                                      >> $(DESTDIR)$(PREFIX)/share/applications/rproxy.desktop
+	echo 'Keywords=rproxy;proxy;reverse proxy;'                            >> $(DESTDIR)$(PREFIX)/share/applications/rproxy.desktop
 	echo 'Terminal=false'                                                  >> $(DESTDIR)$(PREFIX)/share/applications/rproxy.desktop
 
-## Uninstall binaries and .desktop file
+## Uninstall binaries, icons and the .desktop entry
 uninstall:
 	rm -f $(DESTDIR)$(PREFIX)/bin/$(BINARY)
 	rm -f $(DESTDIR)$(PREFIX)/bin/rproxy-desktop
 	rm -f $(DESTDIR)$(PREFIX)/share/applications/rproxy.desktop
+	rm -f $(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/rproxy.svg
+	@for size in 16 24 32 48 64 128 256 512; do \
+		rm -f $(DESTDIR)$(PREFIX)/share/icons/hicolor/$${size}x$${size}/apps/rproxy.png; \
+	done
 
 ## Cross-compile all binaries for all platforms (server + desktop)
 allarch: linux windows darwin
@@ -176,6 +195,38 @@ $(BUILD_DIR)/rproxy-desktop-windows-amd64-debug.exe: build-frontend
 $(BUILD_DIR)/rproxy-desktop-windows-arm64-debug.exe: build-frontend
 	@mkdir -p $(BUILD_DIR)
 	GOOS=windows GOARCH=arm64 CGO_ENABLED=0 go build -tags "desktop" -ldflags "$(LDFLAGS)" -o $@ $(MAIN)
+
+# ── Brand assets ──
+
+## Regenerate PNG/ICO/ICNS assets from assets/logo/rproxy.svg (needs ImageMagick)
+icons:
+	./scripts/gen-icons.sh
+
+## Rebuild the Windows .syso icon/version resources (needs network + go-winres)
+winres:
+	go run github.com/tc-hib/go-winres@v0.3.3 simply \
+		--icon $(ICON_DIR)/rproxy.ico \
+		--arch amd64,arm64 \
+		--out cmd/rproxy/rsrc \
+		--manifest none \
+		--file-description "Multi-protocol reverse proxy" \
+		--product-name "rproxy" \
+		--product-version $(APP_VERSION) \
+		--file-version $(APP_VERSION) \
+		--copyright "MIT License"
+
+## Package the desktop binaries as macOS .app bundles (run on macOS)
+darwin-app: darwin-amd64-app darwin-arm64-app
+
+darwin-amd64-app: $(BUILD_DIR)/rproxy-desktop-darwin-amd64
+	@if [ -f "$<" ]; then \
+		./scripts/make-app-bundle.sh $< "$(APP_VERSION)" "$(BUILD_DIR)/rproxy-darwin-amd64.app"; \
+	else echo "  SKIP rproxy-darwin-amd64.app: desktop binary not built"; fi
+
+darwin-arm64-app: $(BUILD_DIR)/rproxy-desktop-darwin-arm64
+	@if [ -f "$<" ]; then \
+		./scripts/make-app-bundle.sh $< "$(APP_VERSION)" "$(BUILD_DIR)/rproxy-darwin-arm64.app"; \
+	else echo "  SKIP rproxy-darwin-arm64.app: desktop binary not built"; fi
 
 # ── Dev & test ──
 
