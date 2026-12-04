@@ -6,7 +6,7 @@ This file is the authoritative reference for AI coding agents (Claude Code, Copi
 
 ## 1. Project Identity
 
-rproxy is a **multi-protocol reverse proxy** supporting TCP, UDP, HTTP, and WebSocket forwarding. It features a plugin chain, real-time stats, a Svelte 5 Web UI, and an optional Wails v3 desktop mode. Configuration is TOML. Current version: v1.4.0.
+rproxy is a **multi-protocol reverse proxy** supporting TCP, UDP, HTTP, and WebSocket forwarding. It features a plugin chain, real-time stats, a Svelte 5 Web UI, and an optional Wails v3 desktop mode. Configuration is TOML. Current version: v1.5.0.
 
 **Module path:** `rproxy` (go.mod line 1).
 

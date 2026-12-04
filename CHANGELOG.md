@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-05
+
 ### Added
 
 - 品牌 Logo：定制的几何 "r" 单体标（靛蓝 → 青色渐变），源文件为
