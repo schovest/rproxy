@@ -70,6 +70,11 @@ version). Go's linker picks up the matching `.syso` on
 `rproxy-desktop.exe` carry the icon and Details tab. The files are committed:
 Windows builds stay `go build`-only and need no tooling.
 
+Known upstream gap: in Wails v3 alpha.94 `windowsApp.setIcon` is a no-op and the
+window class uses `IDI_APPLICATION`, so a running window may keep the stock
+window/taskbar icon. Explorer, shortcuts and pinned entries read the embedded
+`.exe` icon and are correct; `Options.Icon` already feeds Linux and macOS.
+
 **macOS.** A bare Mach-O cannot carry an icon, so `make darwin-app` wraps the
 desktop binary in `rproxy.app` (`Contents/MacOS/rproxy`,
 `Contents/Resources/rproxy.icns`, `Info.plist`). CI packages both architectures
