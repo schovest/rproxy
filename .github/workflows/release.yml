@@ -44,11 +44,59 @@ jobs:
       - name: Build Windows desktop binaries and launchers (pure Go, no CGO)
         run: make windows-desktop windows-launcher
 
+      - name: Package Windows desktop archives (launch.exe + rproxy-desktop.exe)
+        run: make windows-desktop-package
+
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
           name: binaries-main
-          path: build/
+          path: |
+            build/rproxy-linux-*
+            build/rproxy-darwin-*
+            build/rproxy-windows-*
+            build/rproxy-desktop-windows-*.zip
+
+  build-linux-desktop:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install Linux desktop build dependencies (GTK4 + WebKitGTK 6.0)
+        run: |
+          sudo add-apt-repository -y universe
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev
+
+      - name: Build frontend
+        run: make build-frontend
+
+      - name: Build Linux desktop binary and launchers
+        run: make linux-desktop linux-launcher
+
+      - name: Package Linux desktop archives (launch + rproxy-desktop)
+        run: make linux-desktop-package
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: binaries-linux-desktop
+          path: build/rproxy-desktop-linux-*.tar.gz
 
   build-macos-desktop:
     runs-on: macos-latest
@@ -73,25 +121,20 @@ jobs:
       - name: Build frontend
         run: make build-frontend
 
-      - name: Build macOS desktop binaries (amd64 + arm64)
-        run: make darwin-desktop darwin-app
+      - name: Build macOS desktop binaries and launchers
+        run: make darwin-desktop darwin-launcher
 
-      - name: Package .app bundles
-        run: |
-          cd build
-          for arch in amd64 arm64; do
-            ditto -c -k --keepParent "rproxy-darwin-$arch.app" "rproxy-darwin-$arch.app.zip"
-            rm -rf "rproxy-darwin-$arch.app"
-          done
+      - name: Package macOS app bundles and archives (launch + rproxy.app)
+        run: make darwin-app darwin-desktop-package
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
           name: binaries-macos
-          path: build/
+          path: build/rproxy-desktop-darwin-*.zip
 
   release:
-    needs: [build, build-macos-desktop]
+    needs: [build, build-linux-desktop, build-macos-desktop]
     runs-on: ubuntu-latest
     steps:
       - name: Download all artifacts
@@ -103,8 +146,9 @@ jobs:
         working-directory: build
         run: |
           mv binaries-main/* .
+          mv binaries-linux-desktop/* .
           mv binaries-macos/* .
-          rm -rf binaries-main binaries-macos
+          rm -rf binaries-main binaries-linux-desktop binaries-macos
           sha256sum * > checksums.txt
 
       - name: Create GitHub Release
