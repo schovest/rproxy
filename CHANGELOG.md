@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.2] - 2026-12-05
+
 ### Added
 
 - 桌面版发布产物统一改为「启动器 + 桌面程序」压缩包，三个平台都用 `launch`
