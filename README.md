@@ -34,18 +34,24 @@ curl -fsSL https://raw.githubusercontent.com/schovest/rproxy/main/scripts/instal
 | `rproxy-darwin-arm64` | macOS Apple Silicon |
 | `rproxy-windows-amd64.exe` | Windows x86_64 |
 | `rproxy-windows-arm64.exe` | Windows ARM64 |
-| `rproxy-darwin-amd64.app.zip` | macOS Intel 桌面应用 |
-| `rproxy-darwin-arm64.app.zip` | macOS Apple Silicon 桌面应用 |
-| `rproxy-launcher-windows-amd64.exe` | Windows x86_64 桌面启动器 |
-| `rproxy-launcher-windows-arm64.exe` | Windows ARM64 桌面启动器 |
+| `rproxy-desktop-windows-amd64.zip` | Windows x86_64 桌面应用（含启动器） |
+| `rproxy-desktop-windows-arm64.zip` | Windows ARM64 桌面应用（含启动器） |
+| `rproxy-desktop-linux-amd64.tar.gz` | Linux x86_64 桌面应用（含启动器） |
+| `rproxy-desktop-darwin-amd64.zip` | macOS Intel 桌面应用（含启动器与 `.app`） |
+| `rproxy-desktop-darwin-arm64.zip` | macOS Apple Silicon 桌面应用（含启动器与 `.app`） |
 
-macOS 桌面版为未签名的 `.app`，首次启动请右键 →「打开」。Windows 与 macOS
-的桌面程序都内嵌了 rproxy 图标。
+桌面版全部以压缩包形式发布，包内固定包含启动器 `launch`（Windows 为
+`launch.exe`）与桌面程序（Windows/Linux 为 `rproxy-desktop`，macOS 为
+`rproxy.app`）。解压后双击或运行 `launch` 即可，它会启动同目录下的桌面程序：
 
-> **Windows 双击无反应？** 部分机器的 Explorer Shell 会静默拦截新构建的
-> `rproxy-desktop-*.exe`（终端、`cmd start`、`rundll32` 都能正常启动）。
-> 把 `rproxy-launcher-windows-*.exe` 与对应的桌面 exe 放在同一目录，双击
-> 启动器即可；启动器会用 CreateProcess 拉起主程序，找不到时弹出提示框。
+- **Windows**：双击 `launch.exe`。部分机器的 Explorer Shell 会静默拦截新构建的
+  `rproxy-desktop.exe`（终端、`cmd start` 都能正常启动），`launch.exe` 通过
+  CreateProcess 拉起主程序，可绕过该问题；找不到主程序时会弹出提示框。
+- **Linux**：`./launch`。桌面版需要系统已安装 GTK4 与 WebKitGTK 6.0 运行库。
+- **macOS**：运行 `launch`，或直接打开 `rproxy.app`。`.app` 为未签名版本，
+  首次启动请右键 →「打开」。
+
+Windows 与 macOS 的桌面程序都内嵌了 rproxy 图标。
 
 ```bash
 chmod +x rproxy
@@ -120,19 +126,17 @@ rproxy service unregister
 ### 编译
 
 ```bash
-# 当前平台
+# 当前平台（服务端 + 桌面端）
 go build -o rproxy ./cmd/rproxy/
-
-# 或使用 Makefile（当前平台）
 make build
 
-# 全平台交叉编译（6 个目标）
-make
+# 全部平台交叉编译（服务端 + 纯 Go 桌面目标）
+make allarch
 
-# 单独平台
-make linux-amd64
-make windows-arm64
-make darwin-arm64
+# 单独平台（服务端 / 桌面端）
+make linux-server
+make windows-desktop
+make darwin-desktop
 ```
 
 构建产物输出到 `build/` 目录，命名规则同[下载安装](#手动下载)。版本和 commit 通过 `-ldflags` 注入：
@@ -141,6 +145,15 @@ make darwin-arm64
 VERSION=$(git describe --tags --dirty --always)
 COMMIT=$(git rev-parse --short HEAD)
 go build -ldflags "-s -w -X main.version=$VERSION -X main.commit=$COMMIT" -o rproxy ./cmd/rproxy/
+```
+
+桌面发布包（每个架构一个压缩包，包内固定为 `launch` + 桌面程序）：
+
+```bash
+make windows-desktop-package   # rproxy-desktop-windows-{amd64,arm64}.zip
+make linux-desktop-package     # rproxy-desktop-linux-<arch>.tar.gz（需本机能构建 Linux 桌面版）
+make darwin-desktop-package    # rproxy-desktop-darwin-<arch>.zip（需在 macOS 上执行）
+make desktop-packages          # 生成本机可构建的全部桌面包
 ```
 
 ### 构建前端
@@ -517,7 +530,11 @@ rproxy/
 | `make build-frontend` | 构建前端资源 |
 | `make install` | 安装二进制、hicolor 图标与 .desktop（Linux） |
 | `make darwin-app` | 把桌面二进制打包为 macOS `.app`（需在 macOS 上执行） |
-| `make windows-launcher` | 构建 Windows 启动器（amd64 + arm64） |
+| `make launcher` | 构建全部平台 `launch` 启动器 |
+| `make windows-desktop-package` | 生成 Windows 桌面压缩包（`launch.exe` + `rproxy-desktop.exe`） |
+| `make linux-desktop-package` | 生成 Linux 桌面压缩包（`launch` + `rproxy-desktop`） |
+| `make darwin-desktop-package` | 生成 macOS 桌面压缩包（`launch` + `rproxy.app`，需 macOS） |
+| `make desktop-packages` | 生成本机可构建的全部桌面压缩包 |
 | `make icons` | 从 `assets/logo/rproxy.svg` 重新生成全部图标 |
 | `make winres` | 重新生成 Windows `.syso`（图标 + 版本信息） |
 | `make build-ui` | Wails 桌面模式构建 |

@@ -40,8 +40,10 @@ cmd/rproxy/              CLI entry (Cobra, unified for server + desktop builds)
   desktop_run.go         runGUI + runDefault for the desktop build
   server_run.go          GUI-unavailable stub + help for the server build
 
-cmd/rproxy-launcher/     Minimal Windows launcher (CreateProcess) for shells
-                         that silently block the main desktop exe
+cmd/rproxy-launcher/     Minimal cross-platform launcher, shipped inside every
+                         desktop archive as `launch`; on Windows it starts the
+                         desktop exe via CreateProcess (works around Explorer
+                         silently blocking the freshly built exe)
 
 internal/
   brand/
@@ -117,6 +119,7 @@ scripts/
   make-ico.py            ICO packer (BMP frames ≤64px, PNG frames 128/256px)
   make-icns.py           ICNS packer (PNG payloads, includes @2x)
   make-app-bundle.sh     Wraps a desktop binary in a macOS .app
+  make-desktop-package.sh  Per-arch desktop archives (`launch` + desktop)
   install.sh             Remote install/upgrade script
 
 config.example.toml      Annotated example config
@@ -141,7 +144,10 @@ make test                 # go test -count=1 ./...
 # Brand assets
 make icons                # SVG → PNG/ICO/ICNS + internal/brand + frontend/public
 make winres               # ICO → cmd/rproxy/rsrc_windows_{amd64,arm64}.syso
-make windows-launcher     # Windows double-click launchers (CreateProcess)
+make launcher             # cross-platform `launch` launchers (win/linux/darwin)
+make windows-desktop-package  # Windows desktop archives: launch.exe + rproxy-desktop.exe
+make linux-desktop-package    # Linux desktop archives: launch + rproxy-desktop
+make darwin-desktop-package   # macOS desktop archives: launch + rproxy.app (run on macOS)
 make darwin-app           # wrap desktop binaries in macOS .app (run on macOS)
 make test-race            # go test -race -count=1 ./...
 make vet                  # go vet ./...
@@ -177,6 +183,9 @@ copies the resources into `cmd/rproxy-launcher/` for the launcher exes.
 **Frontend rebuild note:** If `internal/ui/frontend/dist/index.html` exists, Makefile skips npm build. Run `rm -rf internal/ui/frontend/dist` to force rebuild. After frontend changes, always `make build-frontend` before `make build-server`.
 
 **Desktop cross-compilation notes:**
+- `linux-amd64-desktop` requires CGO + GTK4/WebKitGTK 6.0 dev headers
+  (Ubuntu: `libgtk-4-dev libwebkitgtk-6.0-dev`); release CI builds it in the
+  `build-linux-desktop` job
 - `linux-arm64-desktop` requires `gcc-aarch64-linux-gnu` (SKIPs gracefully if absent)
 - `darwin-*-desktop` requires osxcross (`o64-clang`/`oa64-clang`) on Linux hosts (SKIPs gracefully if absent)
 - `windows-*-desktop` uses `CGO_ENABLED=0` (pure Go, cross-compiles everywhere)
@@ -516,4 +525,11 @@ Config tests use `ParseString()` for inline TOML or `t.TempDir()` + `os.WriteFil
 3. `git commit -m "docs: bump version to vX.Y.Z"`
 4. `git tag -a vX.Y.Z -m "vX.Y.Z — summary"`
 5. `make build-server && make build-desktop` (ldflags auto-read git tag)
-6. Distribute binaries from `build/`
+6. Package desktop archives: `make windows-desktop-package`,
+   `make linux-desktop-package`, `make darwin-desktop-package` (each on its
+   native runner; see `.github/workflows/release.yml`)
+7. Distribute binaries and desktop archives from `build/`
+
+Desktop assets are **always archives with a fixed layout** — `launch`
+(launch.exe on Windows) next to `rproxy-desktop` / `rproxy.app` — never bare
+desktop binaries or standalone launcher executables.

@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- 桌面版发布产物统一改为「启动器 + 桌面程序」压缩包，三个平台都用 `launch`
+  作为唯一入口（Windows 为 `launch.exe`）：
+  - `rproxy-desktop-windows-{amd64,arm64}.zip`：`launch.exe` + `rproxy-desktop.exe`
+  - `rproxy-desktop-linux-amd64.tar.gz`：`launch` + `rproxy-desktop`
+  - `rproxy-desktop-darwin-{amd64,arm64}.zip`：`launch` + `rproxy.app`
+- `cmd/rproxy-launcher` 由 Windows 专用扩展为跨平台启动器：包内程序名固定，
+  macOS 通过 `open` 启动同目录的 `rproxy.app`，Linux/macOS 以独立会话启动
+  `rproxy-desktop`；同时兼容旧的 `rproxy-desktop-<os>-<arch>` 命名。
+- 新增 `make launcher` / `{linux,darwin}-launcher`、
+  `make {windows,linux,darwin}-desktop-package` 与 `make desktop-packages` 目标，
+  以及 `scripts/make-desktop-package.sh` 打包脚本。
+- 发布流程新增 Linux 桌面构建 job（GTK4 + WebKitGTK 6.0），Linux 桌面包首次
+  进入 GitHub Release。
+
+### Changed
+
+- Windows 桌面不再发布裸 exe，也不再单独发布启动器 exe，统一收进 zip。
+- macOS 桌面包由 `rproxy-darwin-<arch>.app.zip` 改为
+  `rproxy-desktop-darwin-<arch>.zip`（内含 `launch` + `rproxy.app`）。
+
 ## [1.5.1] - 2026-12-05
 
 ### Added
