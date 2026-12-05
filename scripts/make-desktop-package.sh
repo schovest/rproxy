@@ -91,8 +91,11 @@ case "$OS" in
 	darwin)
 		command -v ditto >/dev/null 2>&1 || { echo "error: ditto is required to package macOS archives (run on macOS)" >&2; exit 1; }
 		install -m 0755 "$LAUNCH" "$STAGE/launch"
-		cp -R "$DESKTOP" "$STAGE/rproxy.app"
-		ditto -c -k "$STAGE" "$OUT"
+		# ditto (not cp -R) keeps the bundle's permissions and metadata intact.
+		ditto "$DESKTOP" "$STAGE/rproxy.app"
+		# Strip resource fork/xattr/ACL sidecars: they would add a __MACOSX
+		# directory and are not needed by the unsigned bundle.
+		ditto -c -k --norsrc --noextattr --noacl "$STAGE" "$OUT"
 		;;
 esac
 
@@ -106,7 +109,9 @@ esac
 case "$OS" in
 	windows | darwin)
 		command -v unzip >/dev/null 2>&1 || { echo "error: unzip is required to verify $OUT" >&2; exit 1; }
-		ACTUAL=$(unzip -Z1 "$OUT" | cut -d/ -f1 | LC_ALL=C sort -u)
+		# __MACOSX is where macOS zip tools put AppleDouble metadata; ignore it
+		# (ditto is invoked with --norsrc/--noextattr so it should not appear).
+		ACTUAL=$(unzip -Z1 "$OUT" | cut -d/ -f1 | grep -v '^__MACOSX$' | LC_ALL=C sort -u)
 		;;
 	linux)
 		ACTUAL=$(tar -tzf "$OUT" | cut -d/ -f1 | LC_ALL=C sort -u)
