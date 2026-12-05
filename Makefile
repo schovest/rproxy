@@ -4,6 +4,9 @@ MAIN     := ./cmd/rproxy
 BUILD_DIR := build
 ICON_DIR  := assets/logo
 
+# Cross-platform launcher sources (bundled into desktop archives as `launch`)
+LAUNCHER_SOURCES := $(wildcard cmd/rproxy-launcher/*.go)
+
 # Auto-detect host OS / Arch for default build
 HOST_OS   := $(shell go env GOOS)
 HOST_ARCH := $(shell go env GOARCH)
@@ -26,10 +29,13 @@ PREFIX   ?= /usr/local
         linux-desktop linux-amd64-desktop linux-arm64-desktop \
         windows windows-server windows-amd64-server windows-arm64-server \
         windows-desktop windows-amd64-desktop windows-arm64-desktop \
-        windows-launcher windows-amd64-launcher windows-arm64-launcher \
+        launcher windows-launcher windows-amd64-launcher windows-arm64-launcher \
+        linux-launcher linux-amd64-launcher linux-arm64-launcher \
+        darwin-launcher darwin-amd64-launcher darwin-arm64-launcher \
         windows-desktop-debug windows-amd64-desktop-debug windows-arm64-desktop-debug \
         darwin darwin-server darwin-amd64-server darwin-arm64-server \
         darwin-app darwin-amd64-app darwin-arm64-app \
+        desktop-packages windows-desktop-package linux-desktop-package darwin-desktop-package \
         icons winres \
         test test-race vet clean help run-web build-frontend
 
@@ -184,22 +190,86 @@ $(BUILD_DIR)/rproxy-desktop-windows-arm64.exe: build-frontend
 	@mkdir -p $(BUILD_DIR)
 	GOOS=windows GOARCH=arm64 CGO_ENABLED=0 go build -tags "desktop" -ldflags "$(LDFLAGS) -H windowsgui" -o $@ $(MAIN)
 
+# ── Launchers (bundled into desktop archives as `launch`) ──
+
+## Build every platform's launcher
+launcher: windows-launcher linux-launcher darwin-launcher
+
 ## Windows launcher: double-click entry point for shells that block the main exe
 windows-launcher: windows-amd64-launcher windows-arm64-launcher
-windows-amd64-launcher: $(BUILD_DIR)/rproxy-launcher-windows-amd64.exe
-windows-arm64-launcher: $(BUILD_DIR)/rproxy-launcher-windows-arm64.exe
+windows-amd64-launcher: $(BUILD_DIR)/launch-windows-amd64.exe
+windows-arm64-launcher: $(BUILD_DIR)/launch-windows-arm64.exe
 
-$(BUILD_DIR)/rproxy-launcher-windows-amd64.exe: cmd/rproxy-launcher/main_windows.go cmd/rproxy-launcher/rsrc_windows_amd64.syso
+$(BUILD_DIR)/launch-windows-amd64.exe: $(LAUNCHER_SOURCES) cmd/rproxy-launcher/rsrc_windows_amd64.syso
 	@mkdir -p $(BUILD_DIR)
-	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build \
-		-ldflags "-s -w -H windowsgui -X main.target=rproxy-desktop-windows-amd64.exe" \
-		-o $@ ./cmd/rproxy-launcher/
+	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -ldflags "-s -w -H windowsgui" -o $@ ./cmd/rproxy-launcher/
 
-$(BUILD_DIR)/rproxy-launcher-windows-arm64.exe: cmd/rproxy-launcher/main_windows.go cmd/rproxy-launcher/rsrc_windows_arm64.syso
+$(BUILD_DIR)/launch-windows-arm64.exe: $(LAUNCHER_SOURCES) cmd/rproxy-launcher/rsrc_windows_arm64.syso
 	@mkdir -p $(BUILD_DIR)
-	GOOS=windows GOARCH=arm64 CGO_ENABLED=0 go build \
-		-ldflags "-s -w -H windowsgui -X main.target=rproxy-desktop-windows-arm64.exe" \
-		-o $@ ./cmd/rproxy-launcher/
+	GOOS=windows GOARCH=arm64 CGO_ENABLED=0 go build -ldflags "-s -w -H windowsgui" -o $@ ./cmd/rproxy-launcher/
+
+## Linux launcher (pure Go, cross-compiles anywhere)
+linux-launcher: linux-amd64-launcher linux-arm64-launcher
+linux-amd64-launcher: $(BUILD_DIR)/launch-linux-amd64
+linux-arm64-launcher: $(BUILD_DIR)/launch-linux-arm64
+
+$(BUILD_DIR)/launch-linux-amd64: $(LAUNCHER_SOURCES)
+	@mkdir -p $(BUILD_DIR)
+	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -ldflags "-s -w" -o $@ ./cmd/rproxy-launcher/
+
+$(BUILD_DIR)/launch-linux-arm64: $(LAUNCHER_SOURCES)
+	@mkdir -p $(BUILD_DIR)
+	GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -ldflags "-s -w" -o $@ ./cmd/rproxy-launcher/
+
+## macOS launcher (pure Go, cross-compiles anywhere)
+darwin-launcher: darwin-amd64-launcher darwin-arm64-launcher
+darwin-amd64-launcher: $(BUILD_DIR)/launch-darwin-amd64
+darwin-arm64-launcher: $(BUILD_DIR)/launch-darwin-arm64
+
+$(BUILD_DIR)/launch-darwin-amd64: $(LAUNCHER_SOURCES)
+	@mkdir -p $(BUILD_DIR)
+	GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 go build -ldflags "-s -w" -o $@ ./cmd/rproxy-launcher/
+
+$(BUILD_DIR)/launch-darwin-arm64: $(LAUNCHER_SOURCES)
+	@mkdir -p $(BUILD_DIR)
+	GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -ldflags "-s -w" -o $@ ./cmd/rproxy-launcher/
+
+# ── Desktop release archives ──
+#
+# One archive per platform/arch. Inside every archive the names are fixed:
+#   windows  launch.exe + rproxy-desktop.exe   (.zip)
+#   linux    launch     + rproxy-desktop       (.tar.gz)
+#   darwin   launch     + rproxy.app           (.zip)
+# so the launcher always finds the desktop program next to it.
+
+## Build all desktop release archives available on this host
+desktop-packages: windows-desktop-package linux-desktop-package darwin-desktop-package
+
+## Windows desktop archives: rproxy-desktop-windows-{amd64,arm64}.zip
+windows-desktop-package: windows-desktop windows-launcher
+	@for arch in amd64 arm64; do \
+		./scripts/make-desktop-package.sh windows $$arch || exit 1; \
+	done
+
+## Linux desktop archives: rproxy-desktop-linux-<arch>.tar.gz (skips arches not built)
+linux-desktop-package: linux-desktop linux-launcher
+	@for arch in amd64 arm64; do \
+		if [ -f $(BUILD_DIR)/rproxy-desktop-linux-$$arch ]; then \
+			./scripts/make-desktop-package.sh linux $$arch || exit 1; \
+		else \
+			echo "  SKIP rproxy-desktop-linux-$$arch.tar.gz: desktop binary not built"; \
+		fi; \
+	done
+
+## macOS desktop archives: rproxy-desktop-darwin-<arch>.zip (run on macOS)
+darwin-desktop-package: darwin-desktop darwin-launcher darwin-app
+	@for arch in amd64 arm64; do \
+		if [ -d $(BUILD_DIR)/rproxy-darwin-$$arch.app ]; then \
+			./scripts/make-desktop-package.sh darwin $$arch || exit 1; \
+		else \
+			echo "  SKIP rproxy-desktop-darwin-$$arch.zip: app bundle not built"; \
+		fi; \
+	done
 
 ## Windows desktop debug targets (no -H windowsgui — console output visible, includes symbols)
 windows-desktop-debug: windows-amd64-desktop-debug windows-arm64-desktop-debug
