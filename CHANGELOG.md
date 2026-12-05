@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-05
+
+### Added
+
+- Windows 桌面启动器 `rproxy-launcher-windows-{amd64,arm64}.exe`：部分机器的
+  Explorer Shell 会静默拦截新构建的 `rproxy-desktop-*.exe`（终端、`cmd start`、
+  `rundll32` 均可启动）。启动器与主程序放在同一目录，双击启动器即可通过
+  CreateProcess 拉起主程序，缺文件时弹窗提示。
+
+### Fixed
+
+- 修正 Windows ICO 的 BMP 帧 `biSizeImage`：应为 XOR 位图大小，原实现写成了
+  XOR+AND mask，导致 Explorer 解析图标资源越界、显示通用图标。
+- 发布二进制不再带 `-dirty` 版本后缀：CI 用 tag 名注入 `VERSION`。
+
 ## [1.5.0] - 2026-12-05
 
 ### Added

@@ -26,6 +26,7 @@ PREFIX   ?= /usr/local
         linux-desktop linux-amd64-desktop linux-arm64-desktop \
         windows windows-server windows-amd64-server windows-arm64-server \
         windows-desktop windows-amd64-desktop windows-arm64-desktop \
+        windows-launcher windows-amd64-launcher windows-arm64-launcher \
         windows-desktop-debug windows-amd64-desktop-debug windows-arm64-desktop-debug \
         darwin darwin-server darwin-amd64-server darwin-arm64-server \
         darwin-app darwin-amd64-app darwin-arm64-app \
@@ -94,7 +95,7 @@ linux-amd64-server: $(BUILD_DIR)/$(BINARY)-linux-amd64
 linux-arm64-server: $(BUILD_DIR)/$(BINARY)-linux-arm64
 
 ## Windows targets (server + desktop)
-windows: windows-server windows-desktop
+windows: windows-server windows-desktop windows-launcher
 windows-server: windows-amd64-server windows-arm64-server
 windows-amd64-server: $(BUILD_DIR)/$(BINARY)-windows-amd64.exe
 windows-arm64-server: $(BUILD_DIR)/$(BINARY)-windows-arm64.exe
@@ -183,6 +184,23 @@ $(BUILD_DIR)/rproxy-desktop-windows-arm64.exe: build-frontend
 	@mkdir -p $(BUILD_DIR)
 	GOOS=windows GOARCH=arm64 CGO_ENABLED=0 go build -tags "desktop" -ldflags "$(LDFLAGS) -H windowsgui" -o $@ $(MAIN)
 
+## Windows launcher: double-click entry point for shells that block the main exe
+windows-launcher: windows-amd64-launcher windows-arm64-launcher
+windows-amd64-launcher: $(BUILD_DIR)/rproxy-launcher-windows-amd64.exe
+windows-arm64-launcher: $(BUILD_DIR)/rproxy-launcher-windows-arm64.exe
+
+$(BUILD_DIR)/rproxy-launcher-windows-amd64.exe: cmd/rproxy-launcher/main_windows.go cmd/rproxy-launcher/rsrc_windows_amd64.syso
+	@mkdir -p $(BUILD_DIR)
+	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build \
+		-ldflags "-s -w -H windowsgui -X main.target=rproxy-desktop-windows-amd64.exe" \
+		-o $@ ./cmd/rproxy-launcher/
+
+$(BUILD_DIR)/rproxy-launcher-windows-arm64.exe: cmd/rproxy-launcher/main_windows.go cmd/rproxy-launcher/rsrc_windows_arm64.syso
+	@mkdir -p $(BUILD_DIR)
+	GOOS=windows GOARCH=arm64 CGO_ENABLED=0 go build \
+		-ldflags "-s -w -H windowsgui -X main.target=rproxy-desktop-windows-arm64.exe" \
+		-o $@ ./cmd/rproxy-launcher/
+
 ## Windows desktop debug targets (no -H windowsgui — console output visible, includes symbols)
 windows-desktop-debug: windows-amd64-desktop-debug windows-arm64-desktop-debug
 windows-amd64-desktop-debug: $(BUILD_DIR)/rproxy-desktop-windows-amd64-debug.exe
@@ -214,6 +232,8 @@ winres:
 		--product-version $(APP_VERSION) \
 		--file-version $(APP_VERSION) \
 		--copyright "MIT License"
+	cp cmd/rproxy/rsrc_windows_amd64.syso cmd/rproxy-launcher/rsrc_windows_amd64.syso
+	cp cmd/rproxy/rsrc_windows_arm64.syso cmd/rproxy-launcher/rsrc_windows_arm64.syso
 
 ## Package the desktop binaries as macOS .app bundles (run on macOS)
 darwin-app: darwin-amd64-app darwin-arm64-app

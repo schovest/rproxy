@@ -36,9 +36,16 @@ curl -fsSL https://raw.githubusercontent.com/schovest/rproxy/main/scripts/instal
 | `rproxy-windows-arm64.exe` | Windows ARM64 |
 | `rproxy-darwin-amd64.app.zip` | macOS Intel 桌面应用 |
 | `rproxy-darwin-arm64.app.zip` | macOS Apple Silicon 桌面应用 |
+| `rproxy-launcher-windows-amd64.exe` | Windows x86_64 桌面启动器 |
+| `rproxy-launcher-windows-arm64.exe` | Windows ARM64 桌面启动器 |
 
 macOS 桌面版为未签名的 `.app`，首次启动请右键 →「打开」。Windows 与 macOS
 的桌面程序都内嵌了 rproxy 图标。
+
+> **Windows 双击无反应？** 部分机器的 Explorer Shell 会静默拦截新构建的
+> `rproxy-desktop-*.exe`（终端、`cmd start`、`rundll32` 都能正常启动）。
+> 把 `rproxy-launcher-windows-*.exe` 与对应的桌面 exe 放在同一目录，双击
+> 启动器即可；启动器会用 CreateProcess 拉起主程序，找不到时弹出提示框。
 
 ```bash
 chmod +x rproxy
@@ -510,6 +517,7 @@ rproxy/
 | `make build-frontend` | 构建前端资源 |
 | `make install` | 安装二进制、hicolor 图标与 .desktop（Linux） |
 | `make darwin-app` | 把桌面二进制打包为 macOS `.app`（需在 macOS 上执行） |
+| `make windows-launcher` | 构建 Windows 启动器（amd64 + arm64） |
 | `make icons` | 从 `assets/logo/rproxy.svg` 重新生成全部图标 |
 | `make winres` | 重新生成 Windows `.syso`（图标 + 版本信息） |
 | `make build-ui` | Wails 桌面模式构建 |

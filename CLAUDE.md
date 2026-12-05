@@ -6,7 +6,7 @@ This file is the authoritative reference for AI coding agents (Claude Code, Copi
 
 ## 1. Project Identity
 
-rproxy is a **multi-protocol reverse proxy** supporting TCP, UDP, HTTP, and WebSocket forwarding. It features a plugin chain, real-time stats, a Svelte 5 Web UI, and an optional Wails v3 desktop mode. Configuration is TOML. Current version: v1.5.0.
+rproxy is a **multi-protocol reverse proxy** supporting TCP, UDP, HTTP, and WebSocket forwarding. It features a plugin chain, real-time stats, a Svelte 5 Web UI, and an optional Wails v3 desktop mode. Configuration is TOML. Current version: v1.5.1.
 
 **Module path:** `rproxy` (go.mod line 1).
 
@@ -39,6 +39,9 @@ cmd/rproxy/              CLI entry (Cobra, unified for server + desktop builds)
   main_entry.go          main() used by both build variants
   desktop_run.go         runGUI + runDefault for the desktop build
   server_run.go          GUI-unavailable stub + help for the server build
+
+cmd/rproxy-launcher/     Minimal Windows launcher (CreateProcess) for shells
+                         that silently block the main desktop exe
 
 internal/
   brand/
@@ -138,6 +141,7 @@ make test                 # go test -count=1 ./...
 # Brand assets
 make icons                # SVG → PNG/ICO/ICNS + internal/brand + frontend/public
 make winres               # ICO → cmd/rproxy/rsrc_windows_{amd64,arm64}.syso
+make windows-launcher     # Windows double-click launchers (CreateProcess)
 make darwin-app           # wrap desktop binaries in macOS .app (run on macOS)
 make test-race            # go test -race -count=1 ./...
 make vet                  # go vet ./...
@@ -165,7 +169,8 @@ npx svelte-check                # type check
 **Windows resources:** `cmd/rproxy/rsrc_windows_{amd64,arm64}.syso` embed the
 app icon (7 sizes) and VERSIONINFO. They are committed and linked automatically
 for `GOOS=windows`; regenerate with `make winres` after changing the `.ico`.
-The release workflow reruns `make winres` so the version matches the tag.
+The release workflow reruns `make winres` so the version matches the tag and
+copies the resources into `cmd/rproxy-launcher/` for the launcher exes.
 
 **LDFLAGS:** Version injected via `-X main.version=$(git describe --tags --dirty)`. Tagging (`git tag -a vX.Y.Z`) + `make build` auto-bakes the version.
 
