@@ -42,6 +42,10 @@ func (p *HTTPProxy) Stats() ProxyStatsSnapshot {
 	return p.stats.Snapshot()
 }
 
+// httpReadHeaderTimeout bounds how long a client may take to send request
+// headers; without it a stalled client holds a goroutine and an fd forever.
+var httpReadHeaderTimeout = 10 * time.Second
+
 func (p *HTTPProxy) Serve(ctx context.Context, listener net.Listener) error {
 	p.mu.Lock()
 	if p.closed {
@@ -173,7 +177,10 @@ func (p *HTTPProxy) Serve(ctx context.Context, listener net.Listener) error {
 		rp.ServeHTTP(w, r)
 	})
 
-	srv := &http.Server{Handler: handler}
+	srv := &http.Server{
+		Handler:           handler,
+		ReadHeaderTimeout: httpReadHeaderTimeout,
+	}
 	p.mu.Lock()
 	p.server = srv
 	p.mu.Unlock()

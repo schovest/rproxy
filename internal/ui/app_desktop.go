@@ -159,8 +159,3 @@ func (a *App) Run(webOnly bool, listenAddr string) error {
 
 	return app.Run()
 }
-
-func (a *App) EmitEvent(name string, data interface{}) {
-	// In desktop mode, events are pushed via WebSocket
-	// (the HTTP server's handleWebSocket subscribes to logger directly)
-}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"sync"
 	"time"
 
 	"rproxy/internal/config"
@@ -213,14 +214,35 @@ func (c *IPCClient) GetStats() (map[string]proxy.ProxyStatsSnapshot, error) {
 	return stats, nil
 }
 
+const (
+	defaultIPCReadTimeout = 30 * time.Second
+	defaultIPCMaxConns    = 64
+)
+
 type IPCServer struct {
 	daemon  *Daemon
 	ln      net.Listener
 	started time.Time
+
+	mu    sync.Mutex
+	conns map[net.Conn]struct{}
+	shut  bool
+
+	// readTimeout bounds how long a client may stall before its connection is
+	// dropped; maxConns bounds concurrent clients. Both are fields so tests can
+	// lower them.
+	readTimeout time.Duration
+	maxConns    int
 }
 
 func NewIPCServer(d *Daemon) *IPCServer {
-	return &IPCServer{daemon: d, started: time.Now()}
+	return &IPCServer{
+		daemon:      d,
+		started:     time.Now(),
+		conns:       make(map[net.Conn]struct{}),
+		readTimeout: defaultIPCReadTimeout,
+		maxConns:    defaultIPCMaxConns,
+	}
 }
 
 func (s *IPCServer) Listen(addr string) error {
@@ -235,6 +257,9 @@ func (s *IPCServer) Listen(addr string) error {
 		for {
 			conn, err := ln.Accept()
 			if err != nil {
+				if s.isShut() {
+					return
+				}
 				select {
 				case <-s.daemon.ctx.Done():
 					return
@@ -243,10 +268,38 @@ func (s *IPCServer) Listen(addr string) error {
 					continue
 				}
 			}
+			if !s.track(conn) {
+				conn.Close()
+				return
+			}
 			go s.handleConn(conn)
 		}
 	}()
 	return nil
+}
+
+// isShut reports whether Close has been called.
+func (s *IPCServer) isShut() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.shut
+}
+
+// track registers conn for shutdown and enforcement of maxConns. It returns
+// false when the server is shutting down or already at capacity.
+func (s *IPCServer) track(conn net.Conn) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.shut {
+		return false
+	}
+	if len(s.conns) >= s.maxConns {
+		conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
+		conn.Write([]byte(`{"type":"error","message":"server busy"}` + "\n"))
+		return false
+	}
+	s.conns[conn] = struct{}{}
+	return true
 }
 
 func (s *IPCServer) Addr() string {
@@ -257,14 +310,38 @@ func (s *IPCServer) Addr() string {
 }
 
 func (s *IPCServer) Close() error {
-	if s.ln != nil {
-		return s.ln.Close()
+	s.mu.Lock()
+	if s.shut {
+		s.mu.Unlock()
+		return nil
 	}
-	return nil
+	s.shut = true
+	conns := make([]net.Conn, 0, len(s.conns))
+	for conn := range s.conns {
+		conns = append(conns, conn)
+	}
+	s.mu.Unlock()
+
+	var firstErr error
+	if s.ln != nil {
+		firstErr = s.ln.Close()
+	}
+	for _, conn := range conns {
+		conn.Close()
+	}
+	return firstErr
 }
 
 func (s *IPCServer) handleConn(conn net.Conn) {
-	defer conn.Close()
+	defer func() {
+		s.mu.Lock()
+		delete(s.conns, conn)
+		s.mu.Unlock()
+		conn.Close()
+	}()
+	if s.readTimeout > 0 {
+		conn.SetDeadline(time.Now().Add(s.readTimeout))
+	}
 
 	scanner := bufio.NewScanner(conn)
 	if !scanner.Scan() {

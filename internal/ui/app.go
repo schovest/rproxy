@@ -8,6 +8,8 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"sync"
+	"time"
 
 	"rproxy/internal/config"
 	"rproxy/internal/daemon"
@@ -24,6 +26,10 @@ type App struct {
 	ctx        context.Context
 	cancel     context.CancelFunc
 	configPath string
+
+	mu      sync.Mutex
+	hub     *EventHub
+	apiAddr string
 }
 
 func NewApp(cfg *config.Config, version string, configPath ...string) *App {
@@ -96,7 +102,42 @@ func (a *App) startAPIServer(addr string, ready chan<- struct{}) {
 		close(ready)
 	}
 
-	if err := http.Serve(ln, mux); err != nil {
+	srv := &http.Server{
+		Handler:           mux,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       90 * time.Second,
+	}
+
+	a.mu.Lock()
+	a.hub = ws.hub
+	a.apiAddr = ln.Addr().String()
+	a.mu.Unlock()
+
+	// Shut the server down when the app context is cancelled.
+	go func() {
+		<-a.ctx.Done()
+		srv.Close()
+	}()
+
+	if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
 		logger.SysErrorf("HTTP server %s: %v", addr, err)
 	}
+}
+
+// EmitEvent pushes an event to every connected WebSocket client. It is a no-op
+// when no HTTP server has been started.
+func (a *App) EmitEvent(name string, data interface{}) {
+	a.mu.Lock()
+	hub := a.hub
+	a.mu.Unlock()
+	if hub != nil {
+		hub.Broadcast(name, data)
+	}
+}
+
+// APIAddr returns the address the HTTP API server bound to, empty before start.
+func (a *App) APIAddr() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.apiAddr
 }

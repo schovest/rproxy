@@ -44,6 +44,10 @@ const (
 	wsReadLimit = 32 << 20
 )
 
+// wsReadHeaderTimeout bounds the handshake header phase; without it a stalled
+// client holds a goroutine and an fd forever.
+var wsReadHeaderTimeout = 10 * time.Second
+
 func (p *WSProxy) ConnCount() int64 {
 	return p.stats.ConnCount()
 }
@@ -208,7 +212,10 @@ func (p *WSProxy) Serve(ctx context.Context, listener net.Listener) error {
 		proxyWg.Wait()
 	})
 
-	srv := &http.Server{Handler: handler}
+	srv := &http.Server{
+		Handler:           handler,
+		ReadHeaderTimeout: wsReadHeaderTimeout,
+	}
 	p.mu.Lock()
 	p.server = srv
 	p.mu.Unlock()

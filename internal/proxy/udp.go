@@ -11,15 +11,26 @@ import (
 	"rproxy/internal/plugin"
 )
 
+// udpMaxSessions bounds the number of tracked client sessions so a spoofed
+// source flood cannot grow clientMap (and the upstream sockets it owns) without
+// limit.
+var udpMaxSessions = 1024
+
+// udpSessionIdleTimeout closes the upstream socket of a silent client.
+var udpSessionIdleTimeout = 60 * time.Second
+
 type UDPProxy struct {
 	Name       string
 	LocalAddr  string
 	RemoteAddr string
 	Plugins    *plugin.Chain
 
-	conn  *net.UDPConn
 	stats ProxyStats
 	wg    sync.WaitGroup
+
+	mu     sync.Mutex
+	conn   *net.UDPConn
+	closed bool
 
 	clientMap   map[string]*udpSession
 	clientMapMu sync.Mutex
@@ -38,8 +49,15 @@ func (p *UDPProxy) Stats() ProxyStatsSnapshot {
 }
 
 func (p *UDPProxy) Serve(ctx context.Context, conn *net.UDPConn) error {
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		conn.Close()
+		return nil
+	}
 	p.conn = conn
 	p.clientMap = make(map[string]*udpSession)
+	p.mu.Unlock()
 
 	if p.Plugins == nil {
 		p.Plugins = plugin.NewChain()
@@ -49,12 +67,6 @@ func (p *UDPProxy) Serve(ctx context.Context, conn *net.UDPConn) error {
 
 	buf := make([]byte, 65535)
 	for {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		default:
-		}
-
 		n, clientAddr, err := conn.ReadFromUDP(buf)
 		if err != nil {
 			select {
@@ -67,23 +79,24 @@ func (p *UDPProxy) Serve(ctx context.Context, conn *net.UDPConn) error {
 
 		data := make([]byte, n)
 		copy(data, buf[:n])
-
-		p.stats.IncConn()
-		p.stats.IncTotal()
-		p.wg.Add(1)
-		go p.handlePacket(ctx, conn, clientAddr, data)
+		p.handlePacket(ctx, conn, clientAddr, data)
 	}
 }
 
+// handlePacket forwards one datagram synchronously. Handling packets inline
+// keeps the goroutine count independent of incoming packet rate; only the
+// per-session upstream reader runs in its own goroutine.
 func (p *UDPProxy) handlePacket(ctx context.Context, localConn *net.UDPConn, clientAddr *net.UDPAddr, data []byte) {
-	defer p.wg.Done()
-	defer p.stats.DecConn()
-
 	key := clientAddr.String()
 
 	p.clientMapMu.Lock()
-	session, exists := p.clientMap[key]
-	if !exists {
+	session := p.clientMap[key]
+	if session == nil {
+		if len(p.clientMap) >= udpMaxSessions {
+			p.clientMapMu.Unlock()
+			logger.Warnf(p.Name, "udp session limit (%d) reached; dropping packet from %s", udpMaxSessions, key)
+			return
+		}
 		remoteAddr, err := net.ResolveUDPAddr("udp", p.RemoteAddr)
 		if err != nil {
 			p.clientMapMu.Unlock()
@@ -96,50 +109,61 @@ func (p *UDPProxy) handlePacket(ctx context.Context, localConn *net.UDPConn, cli
 			logger.Warnf(p.Name, "dial remote: %v", err)
 			return
 		}
-		session = &udpSession{
-			remoteConn: remoteConn,
-		}
+		session = &udpSession{remoteConn: remoteConn}
 		p.clientMap[key] = session
+		p.stats.IncConn()
+		p.stats.IncTotal()
 
-		go p.readFromUpstream(localConn, clientAddr, remoteConn, key)
+		p.wg.Add(1)
+		go p.readFromUpstream(localConn, clientAddr, session, key)
 	}
 	p.clientMapMu.Unlock()
 
+	// ConnCount tracks live sessions, so count once per session.
 	if _, err := session.remoteConn.Write(data); err != nil {
 		logger.Warnf(p.Name, "udp write upstream: %v", err)
-	} else {
-		p.stats.AddBytesIn(int64(len(data)))
+		return
 	}
+	p.stats.AddBytesIn(int64(len(data)))
 }
 
-func (p *UDPProxy) readFromUpstream(localConn *net.UDPConn, clientAddr *net.UDPAddr, remoteConn *net.UDPConn, key string) {
+func (p *UDPProxy) readFromUpstream(localConn *net.UDPConn, clientAddr *net.UDPAddr, session *udpSession, key string) {
+	defer p.wg.Done()
+	defer p.stats.DecConn()
+
 	buf := make([]byte, 65535)
 	for {
-		remoteConn.SetReadDeadline(time.Now().Add(60 * time.Second))
-		n, err := remoteConn.Read(buf)
+		session.remoteConn.SetReadDeadline(time.Now().Add(udpSessionIdleTimeout))
+		n, err := session.remoteConn.Read(buf)
 		if err != nil {
 			break
 		}
 		localConn.WriteToUDP(buf[:n], clientAddr)
 		p.stats.AddBytesOut(int64(n))
-
-		p.clientMapMu.Lock()
-		// session exists: read deadline is still active
-		p.clientMapMu.Unlock()
 	}
 
-	remoteConn.Close()
+	session.remoteConn.Close()
 	p.clientMapMu.Lock()
-	delete(p.clientMap, key)
+	if cur, ok := p.clientMap[key]; ok && cur == session {
+		delete(p.clientMap, key)
+	}
 	p.clientMapMu.Unlock()
 }
 
-// Close shuts down the listener and waits for all active packet handlers to drain.
-// Note: readFromUpstream goroutines are not tracked by the WaitGroup. In a race
-// where handlePacket creates a new session between Close() clearing clientMap and
-// Close() calling wg.Wait(), the readFromUpstream goroutine may outlive Close() for
-// up to its 60-second read deadline. This is an accepted bounded leak.
+// Close shuts down the listener, every upstream session socket, and waits for
+// the session readers to exit. The wait is bounded by the socket close: the
+// readers block in Read, not in a timeout.
 func (p *UDPProxy) Close() error {
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		p.wg.Wait()
+		return nil
+	}
+	p.closed = true
+	conn := p.conn
+	p.mu.Unlock()
+
 	p.clientMapMu.Lock()
 	for key, session := range p.clientMap {
 		session.remoteConn.Close()
@@ -147,10 +171,10 @@ func (p *UDPProxy) Close() error {
 	}
 	p.clientMapMu.Unlock()
 
-	if p.conn != nil {
-		err := p.conn.Close()
-		p.wg.Wait()
-		return err
+	var err error
+	if conn != nil {
+		err = conn.Close()
 	}
-	return nil
+	p.wg.Wait()
+	return err
 }

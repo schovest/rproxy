@@ -48,8 +48,3 @@ func (a *App) Run(webOnly bool, listenAddr string) error {
 	a.cancel()
 	return nil
 }
-
-func (a *App) EmitEvent(name string, data interface{}) {
-	// In server mode, events are pushed via WebSocket in the WebServer handler.
-	// No-op here; the WebServer subscribes to logger directly.
-}

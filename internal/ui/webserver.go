@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"time"
 
 	"rproxy/internal/logger"
 
@@ -52,10 +53,11 @@ type WebServer struct {
 	logSvc   *LogService
 	sysSvc   *SystemService
 	app      *App
+	hub      *EventHub
 }
 
 func NewWebServer(ruleSvc *RuleService, statsSvc *StatsService, logSvc *LogService, sysSvc *SystemService, app *App) *WebServer {
-	return &WebServer{ruleSvc: ruleSvc, statsSvc: statsSvc, logSvc: logSvc, sysSvc: sysSvc, app: app}
+	return &WebServer{ruleSvc: ruleSvc, statsSvc: statsSvc, logSvc: logSvc, sysSvc: sysSvc, app: app, hub: NewEventHub()}
 }
 
 func (ws *WebServer) Handler() http.Handler {
@@ -287,6 +289,13 @@ func (ws *WebServer) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	logCh := logger.Subscribe()
 	defer logger.Unsubscribe(logCh)
 
+	events := ws.hub.Subscribe()
+	defer ws.hub.Unsubscribe(events)
+
+	// Push stats on a timer so the monitor page updates without polling.
+	ticker := time.NewTicker(statsPushInterval)
+	defer ticker.Stop()
+
 	ctx := r.Context()
 	for {
 		select {
@@ -304,9 +313,27 @@ func (ws *WebServer) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return
 			}
+		case payload := <-events:
+			if err := conn.Write(ctx, websocket.MessageText, payload); err != nil {
+				return
+			}
+		case <-ticker.C:
+			data, err := json.Marshal(map[string]interface{}{
+				"event": EventStatsUpdate,
+				"data":  ws.statsSvc.GetStats(),
+			})
+			if err != nil {
+				continue
+			}
+			if err := conn.Write(ctx, websocket.MessageText, data); err != nil {
+				return
+			}
 		}
 	}
 }
+
+// statsPushInterval is how often live stats are pushed over the WebSocket.
+var statsPushInterval = 2 * time.Second
 
 func writeJSON(w http.ResponseWriter, status int, v interface{}) {
 	w.Header().Set("Content-Type", "application/json")
