@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- 删除/暂停/更新规则不再冻结整个控制面：`Close()` 现在主动断开活跃连接
+  并立刻返回（TCP/HTTP/WS），daemon 也不再持有 `rulesMu` 期间关闭代理。
+  此前一条空闲连接就能让 `RemoveRule` 永久阻塞，连带所有 IPC/UI 操作卡死。
+- `UpdateRule`/`ResumeRule` 失败时回滚，规则不再凭空消失；`TCPProxy` 的
+  `listener`/`WaitGroup` 并发访问修复，`go test -race ./internal/...` 恢复通过。
+- WS 代理不再继承库默认的 32 KiB 单消息上限（大帧此前被直接断连）；WS 规则
+  重新尊重规则级/全局 `Dialer`（此前静默绕过上游代理）；HTTP/WS 反代保留上游
+  URL 自带的 query string。
+- HTTP CONNECT 代理认证改为标准 Base64（此前是百分号编码的 `user:pass`，
+  带认证的上游代理必然返回 407）；上游拨号改为尊重 context 并带 10s 超时。
+- TCP 代理支持半关闭：客户端 `CloseWrite` 后仍能收到上游回复。
+- HTTP 反代的上游错误改走 `internal/logger` 并返回 502，不再落到标准库日志。
+
 ## [1.5.2] - 2026-12-05
 
 ### Added

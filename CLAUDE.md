@@ -513,7 +513,6 @@ Config tests use `ParseString()` for inline TOML or `t.TempDir()` + `os.WriteFil
 
 ## 12. Known Issues
 
-- **`TestUpdateRule` fails under `-race`:** `TCPProxy.Serve` reads `p.listener` while `Close` writes it. Race exists since v1.0.1. Use `make test` (no `-race`) for now. Fix: add mutex guarding `listener` field in `TCPProxy`.
 - **`nhooyr.io/websocket` is deprecated** — the library moved to `github.com/coder/websocket`. All WS code currently uses the deprecated import. Migration is tracked separately.
 
 ---

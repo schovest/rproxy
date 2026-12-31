@@ -29,9 +29,20 @@ type WSProxy struct {
 
 	mu     sync.Mutex
 	server *http.Server
+	cancel context.CancelFunc
+	closed bool
 	stats  ProxyStats
 	wg     sync.WaitGroup
 }
+
+const (
+	// dialTimeout bounds upstream TCP connect + TLS + WebSocket handshake, so
+	// a black-holed upstream cannot pin a handler (and therefore Close) forever.
+	dialTimeout = 10 * time.Second
+	// wsReadLimit is the per-message ceiling for relayed frames. The library
+	// default is 32 KiB, which silently closes the connection on larger frames.
+	wsReadLimit = 32 << 20
+)
 
 func (p *WSProxy) ConnCount() int64 {
 	return p.stats.ConnCount()
@@ -42,6 +53,20 @@ func (p *WSProxy) Stats() ProxyStatsSnapshot {
 }
 
 func (p *WSProxy) Serve(ctx context.Context, listener net.Listener) error {
+	p.mu.Lock()
+	if p.closed {
+		// Close ran before Serve: release the listener instead of leaking it.
+		p.mu.Unlock()
+		listener.Close()
+		return nil
+	}
+	// Per-proxy context: Close cancels it so in-flight dials and websocket
+	// reads abort instead of keeping Close blocked.
+	ctx, cancel := context.WithCancel(ctx)
+	p.cancel = cancel
+	p.mu.Unlock()
+	defer cancel()
+
 	if p.KeepAlive {
 		idle := p.KeepAliveIdle
 		if idle == 0 {
@@ -55,59 +80,78 @@ func (p *WSProxy) Serve(ctx context.Context, listener net.Listener) error {
 		return err
 	}
 
-	var dialOpts *websocket.DialOptions
-	if p.KeepAlive {
-		idle := p.KeepAliveIdle
-		if idle == 0 {
-			idle = defaultKeepAliveIdle
+	idle := p.KeepAliveIdle
+	if idle == 0 {
+		idle = defaultKeepAliveIdle
+	}
+	dialFunc := func(dctx context.Context, network, addr string) (net.Conn, error) {
+		dctx, cancel := context.WithTimeout(dctx, dialTimeout)
+		defer cancel()
+		if p.Dialer != nil {
+			if cd, ok := p.Dialer.(interface {
+				DialContext(context.Context, string, string) (net.Conn, error)
+			}); ok {
+				return cd.DialContext(dctx, network, addr)
+			}
+			return p.Dialer.Dial(network, addr)
 		}
-		dialOpts = &websocket.DialOptions{
-			HTTPClient: &http.Client{
-				Transport: &http.Transport{
-					DialContext: (&net.Dialer{
-						KeepAlive: idle,
-					}).DialContext,
-					TLSClientConfig: &tls.Config{
-						MinVersion: tls.VersionTLS12,
-					},
+		d := &net.Dialer{KeepAlive: -1}
+		if p.KeepAlive {
+			d.KeepAlive = idle
+		}
+		return d.DialContext(dctx, network, addr)
+	}
+	// The rule-level/global upstream proxy must apply to WS rules too.
+	dialOpts := &websocket.DialOptions{
+		HTTPClient: &http.Client{
+			Transport: &http.Transport{
+				DialContext: dialFunc,
+				TLSClientConfig: &tls.Config{
+					MinVersion: tls.VersionTLS12,
 				},
 			},
-		}
+		},
 	}
 
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p.mu.Lock()
+		if p.closed {
+			p.mu.Unlock()
+			http.Error(w, "proxy shutting down", http.StatusServiceUnavailable)
+			return
+		}
+		p.wg.Add(1)
+		p.mu.Unlock()
+		defer p.wg.Done()
+
 		p.stats.IncConn()
 		p.stats.IncTotal()
 		defer p.stats.DecConn()
-
-		p.wg.Add(1)
-		defer p.wg.Done()
 
 		// Build upstream URL with client path.
 		targetURL := buildWSUpstreamURL(upstreamURL, r.URL)
 
 		// Forward the client handshake headers when transparency is enabled.
-		opts := dialOpts
+		opts := *dialOpts
 		if p.Rewrite.WSHeaders {
-			if opts == nil {
-				opts = &websocket.DialOptions{}
-			} else {
-				cloned := *opts
-				opts = &cloned
-			}
 			opts.HTTPHeader = buildWSHandshakeHeaders(r, upstreamURL, p.Rewrite)
 			opts.Subprotocols = parseWSSubprotocols(r.Header)
 		}
 
 		// Dial the upstream first so the selected subprotocol and any
 		// upstream handshake cookies are known before accepting the client.
-		upstreamConn, upstreamResp, err := websocket.Dial(ctx, targetURL, opts)
+		dialCtx, dialCancel := context.WithTimeout(ctx, dialTimeout)
+		upstreamConn, upstreamResp, err := websocket.Dial(dialCtx, targetURL, &opts)
+		dialCancel()
 		if err != nil {
 			logger.Warnf(p.Name, "ws dial %s: %v", targetURL, err)
 			http.Error(w, "upstream websocket unavailable", http.StatusBadGateway)
 			return
 		}
 		defer upstreamConn.CloseNow()
+		// Raise the per-message ceiling on both legs; a proxy must not be the
+		// component that caps payload size.
+		upstreamConn.SetReadLimit(wsReadLimit)
 
 		public := requestOrigin(r)
 		forwardWSSetCookies(w.Header(), upstreamResp, p.Rewrite.Cookie, public)
@@ -125,6 +169,7 @@ func (p *WSProxy) Serve(ctx context.Context, listener net.Listener) error {
 			return
 		}
 		defer clientConn.CloseNow()
+		clientConn.SetReadLimit(wsReadLimit)
 
 		// Bidirectional message proxy
 		var proxyWg sync.WaitGroup
@@ -183,16 +228,31 @@ func (p *WSProxy) Serve(ctx context.Context, listener net.Listener) error {
 	return nil
 }
 
+// Close stops the HTTP server and aborts in-flight handlers. Hijacked
+// WebSocket connections are not tracked by http.Server, so cancelling the
+// proxy context is what unblocks their reads; only then can wg.Wait return.
 func (p *WSProxy) Close() error {
 	p.mu.Lock()
-	srv := p.server
-	p.mu.Unlock()
-	if srv != nil {
-		err := srv.Close()
+	if p.closed {
+		p.mu.Unlock()
 		p.wg.Wait()
-		return err
+		return nil
 	}
-	return nil
+	p.closed = true
+	srv := p.server
+	cancel := p.cancel
+	p.server = nil
+	p.mu.Unlock()
+
+	if cancel != nil {
+		cancel()
+	}
+	var err error
+	if srv != nil {
+		err = srv.Close()
+	}
+	p.wg.Wait()
+	return err
 }
 
 func buildWSUpstreamURL(upstream *url.URL, clientURL *url.URL) string {
@@ -205,9 +265,16 @@ func buildWSUpstreamURL(upstream *url.URL, clientURL *url.URL) string {
 	} else {
 		buf.WriteString(clientURL.Path)
 	}
+	query := upstream.RawQuery
 	if clientURL.RawQuery != "" {
+		if query != "" {
+			query += "&"
+		}
+		query += clientURL.RawQuery
+	}
+	if query != "" {
 		buf.WriteByte('?')
-		buf.WriteString(clientURL.RawQuery)
+		buf.WriteString(query)
 	}
 	return buf.String()
 }

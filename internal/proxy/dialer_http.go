@@ -2,10 +2,13 @@ package proxy
 
 import (
 	"bufio"
+	"context"
+	"encoding/base64"
 	"fmt"
 	"net"
 	"net/http"
 	"net/url"
+	"time"
 )
 
 type httpConnectDialer struct {
@@ -24,9 +27,17 @@ func newHTTPConnectDialer(address, username, password string) (*httpConnectDiale
 }
 
 func (d *httpConnectDialer) Dial(network, addr string) (net.Conn, error) {
-	conn, err := net.Dial(network, d.proxyURL.Host)
+	return d.DialContext(context.Background(), network, addr)
+}
+
+func (d *httpConnectDialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	conn, err := (&net.Dialer{}).DialContext(ctx, network, d.proxyURL.Host)
 	if err != nil {
 		return nil, fmt.Errorf("connect to proxy %s: %w", d.proxyURL.Host, err)
+	}
+	// Bound the CONNECT handshake too, not just the TCP connect.
+	if deadline, ok := ctx.Deadline(); ok {
+		conn.SetDeadline(deadline)
 	}
 
 	connectReq := http.Request{
@@ -57,6 +68,8 @@ func (d *httpConnectDialer) Dial(network, addr string) (net.Conn, error) {
 		return nil, fmt.Errorf("proxy CONNECT %s: got %d", addr, resp.StatusCode)
 	}
 
+	conn.SetDeadline(time.Time{})
+
 	if br.Buffered() > 0 {
 		return &bufferedConn{Conn: conn, reader: br}, nil
 	}
@@ -68,6 +81,15 @@ func (d *httpConnectDialer) Dial(network, addr string) (net.Conn, error) {
 type bufferedConn struct {
 	net.Conn
 	reader *bufio.Reader
+}
+
+// CloseWrite forwards the half-close to the tunneled connection when the
+// underlying transport supports it.
+func (c *bufferedConn) CloseWrite() error {
+	if cw, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+		return cw.CloseWrite()
+	}
+	return nil
 }
 
 func (c *bufferedConn) Read(b []byte) (int, error) {
@@ -82,6 +104,5 @@ func (c *bufferedConn) Read(b []byte) (int, error) {
 }
 
 func basicAuth(username, password string) string {
-	u := url.UserPassword(username, password)
-	return u.String()
+	return base64.StdEncoding.EncodeToString([]byte(username + ":" + password))
 }
