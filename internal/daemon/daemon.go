@@ -7,7 +7,9 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -54,6 +56,7 @@ type Daemon struct {
 	cfg        *config.Config
 	rules      map[string]*RuleInfo
 	rulesMu    sync.RWMutex
+	saveMu     sync.Mutex
 	nextOrder  int
 	ctx        context.Context
 	cancel     context.CancelFunc
@@ -540,6 +543,13 @@ func (d *Daemon) ExportConfig() (string, error) {
 		if info.Rule.Proxy != "" {
 			buf.WriteString(fmt.Sprintf("proxy = %q\n", info.Rule.Proxy))
 		}
+		if len(info.Rule.Plugins) > 0 {
+			quoted := make([]string, len(info.Rule.Plugins))
+			for i, name := range info.Rule.Plugins {
+				quoted[i] = fmt.Sprintf("%q", name)
+			}
+			buf.WriteString(fmt.Sprintf("plugins = [%s]\n", strings.Join(quoted, ", ")))
+		}
 		switch info.Rule.Protocol {
 		case "http":
 			buf.WriteString(fmt.Sprintf("rewrite_referer = %v\n", info.Rule.IsRewriteReferer()))
@@ -584,6 +594,8 @@ func (d *Daemon) saveConfig() {
 	if d.configPath == "" {
 		return
 	}
+	d.saveMu.Lock()
+	defer d.saveMu.Unlock()
 
 	content, err := d.ExportConfig()
 	if err != nil {
@@ -591,36 +603,130 @@ func (d *Daemon) saveConfig() {
 		return
 	}
 
-	tmpPath := d.configPath + ".tmp"
-	if err := os.WriteFile(tmpPath, []byte(content), 0644); err != nil {
-		logger.SysErrorf("failed to write config tmp: %v", err)
-		return
-	}
-	if err := os.Rename(tmpPath, d.configPath); err != nil {
-		logger.SysErrorf("failed to rename config: %v", err)
-		return
+	if err := writeFileAtomic(d.configPath, []byte(content), 0644); err != nil {
+		logger.SysErrorf("failed to save config: %v", err)
 	}
 }
 
+// writeFileAtomic writes data to path via a unique temp file in the same
+// directory and an atomic rename. A fixed temp name would make concurrent
+// writers truncate each other's file and fail the rename.
+func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(path)
+	f, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := f.Name()
+	defer os.Remove(tmpPath)
+
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmpPath, perm); err != nil {
+		return err
+	}
+	return os.Rename(tmpPath, path)
+}
+
 func (d *Daemon) SetProxyConfig(proxyCfg config.ProxyConfig) {
+	d.rulesMu.Lock()
 	d.cfg.Proxy = proxyCfg
+	d.rulesMu.Unlock()
+
+	// Rebuild every active rule so the new upstream proxy takes effect now
+	// instead of after a daemon restart.
+	for _, info := range d.ListRules() {
+		if info.Listener == nil {
+			continue
+		}
+		if err := d.UpdateRule(info.Rule.Name, info.Rule); err != nil {
+			logger.Warnf(info.Rule.Name, "restart after proxy change: %v", err)
+		}
+	}
 	d.saveConfig()
 }
 
 // ImportConfig replaces the current configuration with the provided TOML
 // content, restarts all rules, and persists the config.
 func (d *Daemon) ImportConfig(tomlContent string) error {
-	cfg, err := config.ParseString(tomlContent)
+	newCfg, err := config.ParseString(tomlContent)
 	if err != nil {
 		return err
 	}
-	for _, info := range d.ListRules() {
-		d.RemoveRule(info.Rule.Name)
+
+	// Swap the rule table atomically, then stop the old rules outside the lock.
+	d.rulesMu.Lock()
+	oldCfg := d.cfg
+	oldRules := make([]*RuleInfo, 0, len(d.rules))
+	for _, info := range d.rules {
+		oldRules = append(oldRules, info)
 	}
-	d.cfg = cfg
+	d.rules = make(map[string]*RuleInfo)
+	d.cfg = newCfg
+	d.rulesMu.Unlock()
+
+	closeAll := func(infos []*RuleInfo) {
+		for _, info := range infos {
+			if err := info.Proxy.Close(); err != nil {
+				logger.Warnf(info.Rule.Name, "close for import: %v", err)
+			}
+		}
+	}
+	closeAll(oldRules)
+
 	if err := d.Start(); err != nil {
 		return err
 	}
+
+	// Start only logs per-rule failures; treat any missing rule as a failed
+	// import so the previous configuration can be restored instead of wiped.
+	d.rulesMu.RLock()
+	missing := 0
+	for _, rule := range newCfg.Rules {
+		if _, ok := d.rules[rule.Name]; !ok {
+			missing++
+		}
+	}
+	newInfos := make([]*RuleInfo, 0, len(d.rules))
+	for _, info := range d.rules {
+		newInfos = append(newInfos, info)
+	}
+	d.rulesMu.RUnlock()
+
+	if missing > 0 {
+		d.rulesMu.Lock()
+		d.rules = make(map[string]*RuleInfo)
+		d.cfg = oldCfg
+		d.rulesMu.Unlock()
+		closeAll(newInfos)
+
+		for _, info := range oldRules {
+			if !info.Rule.IsEnabled() {
+				d.rulesMu.Lock()
+				d.rules[info.Rule.Name] = &RuleInfo{
+					Rule:  info.Rule,
+					Order: info.Order,
+					Proxy: &noopProxy{},
+				}
+				d.rulesMu.Unlock()
+				continue
+			}
+			if err := d.addRule(info.Rule, info.Order); err != nil {
+				logger.SysErrorf("restore rule %q after failed import: %v", info.Rule.Name, err)
+			}
+		}
+		return fmt.Errorf("import failed: %d rule(s) could not start; previous configuration restored", missing)
+	}
+
 	d.saveConfig()
 	return nil
 }
