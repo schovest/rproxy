@@ -39,6 +39,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - UDP 代理不再按包起 goroutine：单会话单读协程，`clientMap` 上限 1024 个会话，
   `ConnCount` 改为统计存活会话（此前统计在途包数），`Close` 会关闭上游 socket
   并等待读协程退出。
+- Web API 只接受 `Content-Type: application/json`（挡掉浏览器跨站「简单请求」），
+  并且不再返回 `Access-Control-Allow-Origin: *`；前端改为同源调用，行为不变。
+- 前端 API 调用加 15s 超时，并检查 HTTP 状态与响应体（此前后端返回 HTML 错误页
+  时只报 `Unexpected token`）；WebSocket 重连加入抖动，且不再被「连上就断」的
+  服务端重置退避，避免每 1s 重连一次。
+- 文档修正：README 的 HTTP API 表改为真实的 `POST /api/{Service}/{Method}` +
+  位置参数协议并补全方法列表，Node 版本改为 Vite 8 要求的 `^20.19.0 || >=22.12.0`；
+  `config.example.toml` 的 `control_addr` 从 9529 改回 9527；补 `src/vite-env.d.ts`
+  让 `svelte-check` 归零。
 
 ## [1.5.2] - 2026-12-05
 

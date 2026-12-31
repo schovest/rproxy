@@ -57,6 +57,7 @@ func newTestServer(t *testing.T) (*App, *WebServer, string) {
 	cfg := &config.Config{}
 	d := daemon.New(cfg)
 	app := NewApp(cfg, "test")
+	app.daemon = d
 	t.Cleanup(app.cancel)
 	ws := NewWebServer(NewRuleService(d, app), NewStatsService(d, app), NewLogService(app), NewSystemService(d, app), app)
 	srv := httptest.NewServer(ws.Handler())

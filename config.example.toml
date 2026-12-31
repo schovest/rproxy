@@ -1,5 +1,5 @@
 [server]
-control_addr = "127.0.0.1:9529"
+control_addr = "127.0.0.1:9527"
 [tcp]
 keepalive = true
 

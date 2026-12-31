@@ -97,6 +97,8 @@ const eventHandlers: Map<string, Set<EventHandler>> = new Map();
 let ws: WebSocket | null = null;
 let reconnectDelay = 1000;
 const MAX_RECONNECT_DELAY = 30_000;
+const STABLE_CONNECTION_MS = 5_000;
+let openedAt = 0;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
 function ensureWebSocket(): void {
@@ -118,7 +120,7 @@ function ensureWebSocket(): void {
     reconnectTimer = null;
   }
   ws.onopen = () => {
-    reconnectDelay = 1000;
+    openedAt = Date.now();
   };
   ws.onmessage = (ev) => {
     let payload: { event?: string; data?: any };
@@ -136,6 +138,12 @@ function ensureWebSocket(): void {
   };
   ws.onclose = () => {
     ws = null;
+    // Only treat a connection that stayed up as healthy; otherwise an
+    // accept-then-drop server would reset the backoff on every attempt.
+    if (openedAt > 0 && Date.now() - openedAt >= STABLE_CONNECTION_MS) {
+      reconnectDelay = 1000;
+    }
+    openedAt = 0;
     scheduleReconnect();
   };
   ws.onerror = (ev) => {
@@ -147,12 +155,16 @@ function ensureWebSocket(): void {
 function scheduleReconnect(): void {
   if (reconnectTimer) return;
   if (eventHandlers.size === 0) return;
+  // Jitter (+-50%) keeps many tabs from reconnecting in lockstep after a restart.
+  const delay = Math.min(reconnectDelay * (0.5 + Math.random()), MAX_RECONNECT_DELAY);
+  reconnectDelay = Math.min(reconnectDelay * 2, MAX_RECONNECT_DELAY);
   reconnectTimer = setTimeout(() => {
     reconnectTimer = null;
-    reconnectDelay = Math.min(reconnectDelay * 2, MAX_RECONNECT_DELAY);
     ensureWebSocket();
-  }, reconnectDelay);
+  }, delay);
 }
+
+const REQUEST_TIMEOUT_MS = 15_000;
 
 export function onEvent(name: string, handler: EventHandler): () => void {
   let set = eventHandlers.get(name);
@@ -181,14 +193,36 @@ async function callBinding(service: string, method: string, ...args: any[]): Pro
     }
   }
 
-  const resp = await fetch(`/api/${service}/${method}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(args),
-  });
-  const data = await resp.json();
-  if (data.error) throw new Error(data.error);
-  return data.result;
+  const url = `/api/${service}/${method}`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(args),
+      signal: controller.signal,
+    });
+    const text = await resp.text();
+    if (!resp.ok) {
+      throw new Error(`${service}.${method} failed: HTTP ${resp.status} ${text.slice(0, 200)}`);
+    }
+    let data: { result?: any; error?: string };
+    try {
+      data = JSON.parse(text);
+    } catch {
+      throw new Error(`${service}.${method}: invalid JSON response`);
+    }
+    if (data.error) throw new Error(data.error);
+    return data.result;
+  } catch (e) {
+    if (e instanceof DOMException && e.name === 'AbortError') {
+      throw new Error(`${service}.${method} timed out after ${REQUEST_TIMEOUT_MS}ms`);
+    }
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export const api = {

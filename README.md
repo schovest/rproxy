@@ -120,7 +120,7 @@ rproxy service unregister
 ### 前置要求
 
 - Go 1.26+
-- (可选) Node.js 18+ — 构建 Web UI 前端
+- (可选) Node.js `^20.19.0` 或 `>=22.12.0`（Vite 8 要求）— 构建 Web UI 前端
 - (可选) [Wails v3 CLI](https://wails.io/) — 桌面模式开发/构建
 
 ### 编译
@@ -406,38 +406,51 @@ echo '{"type":"list"}' | nc 127.0.0.1 9527
 
 ## HTTP API (Web UI)
 
-Web UI 模式下，以下 HTTP 端点可用：
+Web UI 模式下，所有 API 方法统一为：
 
-| 方法 | 路径 | 说明 |
+```
+POST /api/{Service}/{Method}
+Content-Type: application/json
+Body: JSON 数组，依次是该方法的**位置参数**
+Response: {"result": <值>} 成功，{"error": "<消息>"} 失败
+```
+
+`Content-Type` 必须是 `application/json`（否则返回 415），API 不发送 CORS 头，
+只能从同源的 Web UI 调用。
+
+| 服务 | 方法 | 说明 |
 |------|------|------|
-| GET | `/api/rules/list` | 列出所有规则 |
-| POST | `/api/rules/add` | 添加规则 |
-| POST | `/api/rules/remove` | 删除规则 |
-| POST | `/api/rules/pause` | 暂停规则 |
-| POST | `/api/rules/resume` | 恢复规则 |
-| GET | `/api/stats/get` | 获取统计数据 |
-| GET | `/api/logs/get` | 获取日志 |
-| GET | `/api/system/status` | 系统状态 |
-| GET | `/api/system/export-config` | 导出配置 |
-| POST | `/api/system/import-config` | 导入配置 |
-| GET | `/ws` | WebSocket 实时日志流 |
+| RuleService | `ListRules` | 列出所有规则 |
+| RuleService | `AddRule` | 添加规则 |
+| RuleService | `UpdateRule` | 修改规则（第一个参数是原名） |
+| RuleService | `RemoveRule` | 删除规则 |
+| RuleService | `PauseRule` | 暂停规则 |
+| RuleService | `ResumeRule` | 恢复规则 |
+| StatsService | `GetStats` | 获取统计数据 |
+| LogService | `GetLogs` | 获取日志 |
+| SystemService | `GetStatus` | 系统状态 |
+| SystemService | `Shutdown` | 停止守护进程 |
+| SystemService | `ExportConfig` | 导出配置 |
+| SystemService | `ImportConfig` | 导入配置 |
+| SystemService | `GetProxyConfig` / `SetProxyConfig` | 读取/设置全局上游代理 |
+| — | `GET /ws` | WebSocket 事件流（`log:entry` / `rules:changed` / `stats:update`） |
 
 ### API 请求体示例
 
-添加规则：
+添加规则（参数顺序见 `internal/ui/bindings.go`）：
 
 ```bash
-curl -X POST http://localhost:9528/api/rules/add \
+curl -X POST http://localhost:9528/api/RuleService/AddRule \
   -H "Content-Type: application/json" \
-  -d '{"name":"test","localAddr":"0.0.0.0:9999","remoteAddr":"1.2.3.4:80","protocol":"tcp"}'
+  -d '["test","0.0.0.0:9999","1.2.3.4:80","","tcp","",true,true,true,true,true]'
 ```
 
 删除规则：
 
 ```bash
-curl -X POST http://localhost:9528/api/rules/remove \
+curl -X POST http://localhost:9528/api/RuleService/RemoveRule \
   -H "Content-Type: application/json" \
-  -d '{"name":"test"}'
+  -d '["test"]'
 ```
 
 ## 项目结构

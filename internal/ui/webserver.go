@@ -91,11 +91,18 @@ func (ws *WebServer) Handler() http.Handler {
 	return mux
 }
 
-// wrapToPOST wraps a handler to only accept POST requests.
+// wrapToPOST wraps a handler to only accept POST requests with a JSON body.
+// Requiring the JSON content type keeps the API out of reach of cross-site
+// "simple requests" (which are limited to text/plain, form encodings and
+// multipart), so another page cannot drive the control plane.
 func (ws *WebServer) wrapToPOST(fn http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+			return
+		}
+		if ct := r.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+			writeJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "Content-Type must be application/json"})
 			return
 		}
 		fn(w, r)
@@ -337,7 +344,6 @@ var statsPushInterval = 2 * time.Second
 
 func writeJSON(w http.ResponseWriter, status int, v interface{}) {
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.WriteHeader(status)
 	json.NewEncoder(w).Encode(v)
 }
