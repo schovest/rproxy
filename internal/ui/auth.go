@@ -112,19 +112,29 @@ func IsLoopbackAddr(remoteAddr string) bool {
 	return strings.EqualFold(host, "localhost")
 }
 
+// clientKey reduces a host:port address to the host, so the brute-force lock
+// survives the new source port every TCP connection uses.
+func clientKey(remoteAddr string) string {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		host = remoteAddr
+	}
+	return strings.Trim(host, "[]")
+}
+
 // Login validates credentials for a client and returns a signed token.
 func (a *Authenticator) Login(remoteAddr, username, password string) (string, time.Time, error) {
 	if !a.Enabled() {
 		return "", time.Time{}, ErrAuthNotConfigured
 	}
-	if err := a.checkLock(remoteAddr); err != nil {
+	if err := a.checkLock(clientKey(remoteAddr)); err != nil {
 		return "", time.Time{}, err
 	}
 	if !constantTimeEqual(username, a.username) || !constantTimeEqual(password, a.password) {
-		a.noteFailure(remoteAddr)
+		a.noteFailure(clientKey(remoteAddr))
 		return "", time.Time{}, ErrInvalidCredentials
 	}
-	a.resetFailures(remoteAddr)
+	a.resetFailures(clientKey(remoteAddr))
 
 	token, expires, err := a.issue(username)
 	if err != nil {

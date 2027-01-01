@@ -2,6 +2,7 @@ package ui
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -131,9 +132,31 @@ func TestLoginLocksOutAfterRepeatedFailures(t *testing.T) {
 	}
 	// The lockout expires.
 	auth.mu.Lock()
-	auth.failures[remote].until = time.Now().Add(-time.Second)
+	auth.failures[clientKey(remote)].until = time.Now().Add(-time.Second)
 	auth.mu.Unlock()
 	if _, _, err := auth.Login(remote, "admin", "s3cret"); err != nil {
 		t.Fatalf("login after lockout expiry error = %v", err)
+	}
+}
+
+// The brute-force lock is per client, not per TCP connection: every request
+// comes from a new source port, so keying on host:port would never trigger.
+func TestLoginLockoutUsesIPNotPort(t *testing.T) {
+	auth := newTestAuthenticator(t)
+
+	for i := 0; i < loginMaxFailures; i++ {
+		addr := fmt.Sprintf("203.0.113.9:%d", 40000+i)
+		if _, _, err := auth.Login(addr, "admin", "wrong"); !errors.Is(err, ErrInvalidCredentials) {
+			t.Fatalf("attempt %d from %s = %v, want ErrInvalidCredentials", i+1, addr, err)
+		}
+	}
+
+	if _, _, err := auth.Login("203.0.113.9:9999", "admin", "s3cret"); !errors.Is(err, ErrTooManyFailures) {
+		t.Fatalf("sixth attempt from a new port = %v, want ErrTooManyFailures", err)
+	}
+
+	// A different client must not inherit the lock.
+	if _, _, err := auth.Login("203.0.113.10:40000", "admin", "s3cret"); err != nil {
+		t.Fatalf("unrelated client = %v, want success", err)
 	}
 }
