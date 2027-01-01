@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -98,21 +99,32 @@ func TestControlCloseRemovesOwnPIDFile(t *testing.T) {
 	}
 }
 
-// A second daemon must fail to start instead of sharing the pid file.
+// A second daemon must fail to start instead of sharing the pid file. The live
+// owner is simulated with a foreign process: a pid file naming our own pid is
+// treated as a leftover from a reused pid (see TestWritePIDFileReplacesOwnPIDFile).
 func TestStartControlRefusesSecondInstance(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("spawns a unix sleep helper")
+	}
 	pretendLiveOwner(t)
-	path := filepath.Join(t.TempDir(), "rproxy.pid")
-	d := New(&config.Config{})
-	first, err := StartControl(d, "127.0.0.1:0", path)
-	if err != nil {
-		t.Fatalf("first StartControl: %v", err)
-	}
-	defer first.Close()
 
-	if _, err := StartControl(d, "127.0.0.1:0", path); err == nil {
-		t.Fatal("second StartControl succeeded against a live pid file")
+	helper := exec.Command("sleep", "60")
+	if err := helper.Start(); err != nil {
+		t.Fatalf("start helper: %v", err)
 	}
-	if pid := readPIDFile(path); pid != os.Getpid() {
-		t.Fatalf("pid file owner = %d, want %d", pid, os.Getpid())
+	defer func() {
+		helper.Process.Kill()
+		helper.Wait()
+	}()
+
+	path := filepath.Join(t.TempDir(), "rproxy.pid")
+	content := fmt.Sprintf("%d\n127.0.0.1:9527\n", helper.Process.Pid)
+	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	d := New(&config.Config{})
+	if _, err := StartControl(d, "127.0.0.1:0", path); !errors.Is(err, errAlreadyRunning) {
+		t.Fatalf("StartControl against a live pid file = %v, want errAlreadyRunning", err)
 	}
 }

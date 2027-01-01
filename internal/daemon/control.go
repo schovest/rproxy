@@ -166,7 +166,10 @@ func processLooksLikeRproxy(pid int) bool {
 // replace the pid file of a live daemon so two instances cannot fight over the
 // same rules and config file.
 func writePIDFile(path, controlAddr string) error {
-	if pid := readPIDFile(path); pid != 0 && processAlive(pid) && pidFileOwnerCheck(pid) {
+	// A pid file naming our own pid is leftover from a previous process that got
+	// the same pid (container namespaces reuse low pids); it cannot be another
+	// live daemon.
+	if pid := readPIDFile(path); pid != 0 && pid != os.Getpid() && processAlive(pid) && pidFileOwnerCheck(pid) {
 		return fmt.Errorf("%w: pid file %s belongs to pid %d", errAlreadyRunning, path, pid)
 	}
 	dir := filepath.Dir(path)

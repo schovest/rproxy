@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -70,5 +71,26 @@ func TestProcessLooksLikeRproxyIgnoresShellWithRproxyInCmdline(t *testing.T) {
 
 	if processLooksLikeRproxy(cmd.Process.Pid) {
 		t.Fatalf("processLooksLikeRproxy(%d) = true for a shell mentioning rproxy", cmd.Process.Pid)
+	}
+}
+
+// A leftover pid file that names our own pid (containers reuse low pids) must be
+// replaced instead of blocking startup with "already running".
+func TestWritePIDFileReplacesOwnPIDFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rproxy.pid")
+	content := fmt.Sprintf("%d\n127.0.0.1:9527\n", os.Getpid())
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := writePIDFile(path, "127.0.0.1:9528"); err != nil {
+		t.Fatalf("writePIDFile() = %v, want nil for our own pid", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "127.0.0.1:9528") {
+		t.Fatalf("pid file was not rewritten: %q", data)
 	}
 }
