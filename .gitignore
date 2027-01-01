@@ -33,3 +33,7 @@ node_modules/
 
 # Claude Code
 .claude/
+
+# Local smoke-test scratch dirs
+.smoke/
+.npm-cache/
