@@ -3,6 +3,7 @@ package ui
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"reflect"
 	"strconv"
@@ -224,7 +225,11 @@ func (ws *WebServer) handleCallBinding(w http.ResponseWriter, r *http.Request) {
 
 	result, err := ws.dispatch(service, method, args)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		status := http.StatusInternalServerError
+		if errors.Is(err, errBadRequest) {
+			status = http.StatusBadRequest
+		}
+		writeJSON(w, status, map[string]string{"error": err.Error()})
 		return
 	}
 	// Return empty object when result is nil (void methods like Shutdown)
@@ -256,13 +261,27 @@ func (ws *WebServer) dispatch(service, method string, args []interface{}) (inter
 	}
 }
 
+// errBadRequest marks failures caused by the caller (bad argument count), so
+// handleCallBinding can answer 400 instead of 500.
+var errBadRequest = errors.New("bad request")
+
+// requireArgs reports a 400-level error when a method receives fewer positional
+// arguments than it needs. Silently returning success here made a malformed
+// request (e.g. a hand-written curl) look like it had been applied.
+func requireArgs(method string, args []interface{}, min int) error {
+	if len(args) >= min {
+		return nil
+	}
+	return fmt.Errorf("%w: %s expects at least %d argument(s), got %d", errBadRequest, method, min, len(args))
+}
+
 func (ws *WebServer) dispatchRuleService(method string, args []interface{}) (interface{}, error) {
 	switch method {
 	case "ListRules":
 		return ws.ruleSvc.ListRules(), nil
 	case "AddRule":
-		if len(args) < 6 {
-			return nil, nil
+		if err := requireArgs("AddRule", args, 6); err != nil {
+			return nil, err
 		}
 		err := ws.ruleSvc.AddRule(
 			strArg(args, 0), strArg(args, 1), strArg(args, 2),
@@ -271,23 +290,23 @@ func (ws *WebServer) dispatchRuleService(method string, args []interface{}) (int
 		)
 		return nil, err
 	case "RemoveRule":
-		if len(args) < 1 {
-			return nil, nil
+		if err := requireArgs("RemoveRule", args, 1); err != nil {
+			return nil, err
 		}
 		return nil, ws.ruleSvc.RemoveRule(strArg(args, 0))
 	case "PauseRule":
-		if len(args) < 1 {
-			return nil, nil
+		if err := requireArgs("PauseRule", args, 1); err != nil {
+			return nil, err
 		}
 		return nil, ws.ruleSvc.PauseRule(strArg(args, 0))
 	case "ResumeRule":
-		if len(args) < 1 {
-			return nil, nil
+		if err := requireArgs("ResumeRule", args, 1); err != nil {
+			return nil, err
 		}
 		return nil, ws.ruleSvc.ResumeRule(strArg(args, 0))
 	case "UpdateRule":
-		if len(args) < 7 {
-			return nil, nil
+		if err := requireArgs("UpdateRule", args, 7); err != nil {
+			return nil, err
 		}
 		return nil, ws.ruleSvc.UpdateRule(
 			strArg(args, 0), strArg(args, 1), strArg(args, 2),
