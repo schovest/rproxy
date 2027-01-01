@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Web UI / API 支持 JWT 认证：在 `[server]` 配置 `auth_username` +
+  `auth_password` 后，来自非回环地址的请求必须先用
+  `POST /api/SystemService/Login` 换取令牌（`Authorization: Bearer`，`/ws`
+  用 `?token=`），`127.0.0.1`/`::1` 始终免认证。签名密钥每次启动随机生成
+  （重启即失效），令牌默认 12h；密码常时比较，连续 5 次失败锁定来源 IP 30s。
+  前端新增登录页，令牌失效（401）时自动回到登录页；凭据不会被导出。
+
 ### Fixed
 
 - 删除/暂停/更新规则不再冻结整个控制面：`Close()` 现在主动断开活跃连接

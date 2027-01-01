@@ -2,6 +2,7 @@ package ui
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"reflect"
 	"strconv"
@@ -54,7 +55,17 @@ type WebServer struct {
 	sysSvc   *SystemService
 	app      *App
 	hub      *EventHub
+	auth     *Authenticator
 }
+
+const (
+	loginPath      = "/api/SystemService/Login"
+	authStatusPath = "/api/SystemService/AuthStatus"
+)
+
+// SetAuth installs the authenticator. A nil or disabled authenticator serves
+// every client without a token.
+func (ws *WebServer) SetAuth(auth *Authenticator) { ws.auth = auth }
 
 func NewWebServer(ruleSvc *RuleService, statsSvc *StatsService, logSvc *LogService, sysSvc *SystemService, app *App) *WebServer {
 	return &WebServer{ruleSvc: ruleSvc, statsSvc: statsSvc, logSvc: logSvc, sysSvc: sysSvc, app: app, hub: NewEventHub()}
@@ -85,10 +96,93 @@ func (ws *WebServer) Handler() http.Handler {
 	mux.HandleFunc("/api/SystemService/GetProxyConfig", ws.wrapToPOST(ws.handleCallBinding))
 	mux.HandleFunc("/api/SystemService/SetProxyConfig", ws.wrapToPOST(ws.handleCallBinding))
 
+	// Authentication (open to every client, guarded elsewhere)
+	mux.HandleFunc(loginPath, ws.wrapToPOST(ws.handleLogin))
+	mux.HandleFunc(authStatusPath, ws.wrapToPOST(ws.handleAuthStatus))
+
 	// WebSocket
 	mux.HandleFunc("/ws", ws.handleWebSocket)
 
-	return mux
+	return ws.guardAuth(mux)
+}
+
+// guardAuth enforces token authentication for clients that are not on loopback.
+// Login and AuthStatus stay open so a browser can obtain a token, and the
+// WebSocket accepts ?token= because browsers cannot set request headers on
+// WebSocket handshakes.
+func (ws *WebServer) guardAuth(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == loginPath || r.URL.Path == authStatusPath {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if !ws.auth.Required(r.RemoteAddr) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if err := ws.auth.Verify(tokenFromRequest(r)); err != nil {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="rproxy"`)
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// tokenFromRequest accepts the Authorization header or the token query
+// parameter (the only option WebSocket clients have).
+func tokenFromRequest(r *http.Request) string {
+	if header := r.Header.Get("Authorization"); strings.HasPrefix(header, tokenHeaderPrefix) {
+		return strings.TrimSpace(strings.TrimPrefix(header, tokenHeaderPrefix))
+	}
+	return r.URL.Query().Get(tokenQueryParameter)
+}
+
+type loginResult struct {
+	Token     string `json:"token"`
+	ExpiresAt int64  `json:"expires_at"`
+	Username  string `json:"username"`
+}
+
+type authStatusResult struct {
+	Required      bool   `json:"required"`
+	Authenticated bool   `json:"authenticated"`
+	Username      string `json:"username"`
+}
+
+func (ws *WebServer) handleLogin(w http.ResponseWriter, r *http.Request) {
+	var args []interface{}
+	if r.Body != nil {
+		_ = json.NewDecoder(r.Body).Decode(&args)
+	}
+	token, expires, err := ws.auth.Login(r.RemoteAddr, strArg(args, 0), strArg(args, 1))
+	if err != nil {
+		status := http.StatusUnauthorized
+		if errors.Is(err, ErrTooManyFailures) {
+			status = http.StatusTooManyRequests
+			w.Header().Set("Retry-After", strconv.Itoa(int(loginFailureWindow.Seconds())))
+		}
+		writeJSON(w, status, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"result": loginResult{
+		Token:     token,
+		ExpiresAt: expires.Unix(),
+		Username:  strArg(args, 0),
+	}})
+}
+
+func (ws *WebServer) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
+	required := ws.auth.Required(r.RemoteAddr)
+	authenticated := true
+	if required {
+		authenticated = ws.auth.Verify(tokenFromRequest(r)) == nil
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"result": authStatusResult{
+		Required:      required,
+		Authenticated: authenticated,
+		Username:      ws.auth.Username(),
+	}})
 }
 
 // wrapToPOST wraps a handler to only accept POST requests with a JSON body.

@@ -294,6 +294,8 @@ CLI 通过读取 PID 文件自动发现守护进程的 IPC 地址。如果 PID �
 |------|--------|------|
 | `control_addr` | `127.0.0.1:9527` | IPC 控制地址，CLI 和 UI 通过此地址与守护进程通信 |
 | `pid_file` | `/tmp/rproxy.pid` | PID 文件路径，写入进程 PID 和控制地址，用于 CLI 自动发现 |
+| `auth_username` | 空（关闭） | Web API 用户名；设置后非回环地址需登录，见「远程访问与认证」 |
+| `auth_password` | 空（关闭） | Web API 密码，必须与 `auth_username` 同时设置 |
 
 ### `[[rules]]` 段
 
@@ -452,6 +454,39 @@ curl -X POST http://localhost:9528/api/RuleService/RemoveRule \
   -H "Content-Type: application/json" \
   -d '["test"]'
 ```
+
+## 远程访问与认证
+
+面板默认只建议监听回环地址。确需在局域网 / VPN 内访问（`--listen 0.0.0.0:9528`）时，
+在配置里设置用户名密码即可开启 JWT 认证：
+
+```toml
+[server]
+auth_username = "admin"
+auth_password = "change-me"
+```
+
+行为：
+
+| 来源地址 | 不带令牌 | 带有效令牌 |
+|----------|----------|------------|
+| `127.0.0.1` / `::1`（本机、桌面窗口、CLI 代理） | 放行 | 放行 |
+| 其他地址（局域网、VPN、容器网段） | `401` | 放行 |
+| 静态页面 `/`（HTML/JS/CSS） | 放行 | 放行 |
+
+- 登录：`POST /api/SystemService/Login`，body `["用户名","密码"]`，返回
+  `{"result":{"token":"...","expires_at":<unix>,"username":"..."}}`。
+  之后所有 API 请求带 `Authorization: Bearer <token>`；`/ws` 无法设置请求头，
+  改用 `ws://host/ws?token=<token>`（浏览器前端会自动这样连）。
+- 令牌是 HS256 JWT，**签名密钥每次启动随机生成**，所以重启后旧令牌全部失效，
+  前端会回到登录页。默认有效期 12 小时。修改密码需要重启进程。
+- 连续 5 次密码错误会锁定该来源 IP 30 秒（返回 `429`）。
+- `auth_username` / `auth_password` 必须成对设置，只设一个会启动失败。
+- 两个都留空时认证关闭，非回环访问保持开放（启动日志会告警）。这种情况下请自行
+  用反向代理或防火墙限制来源。
+- 凭据不会被 `ExportConfig` 导出，也不会回传给前端。
+- API 只接受 `Content-Type: application/json` 且不返回 CORS 头，所以别的网页无法
+  跨站调用控制面；认证令牌只从同源页面提交。
 
 ## 项目结构
 

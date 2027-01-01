@@ -77,6 +77,18 @@ export interface RuleStats {
   conn_total: number;
 }
 
+export interface LoginResult {
+  token: string;
+  expires_at: number;
+  username: string;
+}
+
+export interface AuthStatusDTO {
+  required: boolean;
+  authenticated: boolean;
+  username: string;
+}
+
 export interface LogEntry {
   timestamp: string;
   level: number;
@@ -88,6 +100,41 @@ let isDesktop = typeof window !== 'undefined' && !window.location.port?.match(/5
 
 export function setMode(desktop: boolean) {
   isDesktop = desktop;
+}
+
+// --- Auth token (JWT, signed with a per-process secret) ---
+
+const TOKEN_STORAGE_KEY = 'rproxy_token';
+
+export function getToken(): string {
+  try {
+    return localStorage.getItem(TOKEN_STORAGE_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+export function setToken(token: string): void {
+  try {
+    localStorage.setItem(TOKEN_STORAGE_KEY, token);
+  } catch {
+    /* private mode / quota: keep the in-memory flow working */
+  }
+}
+
+export function clearToken(): void {
+  try {
+    localStorage.removeItem(TOKEN_STORAGE_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
+let unauthorizedHandler: (() => void) | null = null;
+
+/** Called when the API answers 401, i.e. the token expired or the server restarted. */
+export function setUnauthorizedHandler(fn: (() => void) | null): void {
+  unauthorizedHandler = fn;
 }
 
 // --- WebSocket singleton for server-pushed events ---
@@ -107,7 +154,10 @@ function ensureWebSocket(): void {
     return;
   }
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const url = `${proto}//${window.location.host}/ws`;
+  const token = getToken();
+  // Browsers cannot set headers on the WebSocket handshake, so the token rides
+  // in the query string; the server accepts it there for /ws only.
+  const url = `${proto}//${window.location.host}/ws${token ? `?token=${encodeURIComponent(token)}` : ''}`;
   try {
     ws = new WebSocket(url);
   } catch (e) {
@@ -196,14 +246,22 @@ async function callBinding(service: string, method: string, ...args: any[]): Pro
   const url = `/api/${service}/${method}`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
   try {
     const resp = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify(args),
       signal: controller.signal,
     });
     const text = await resp.text();
+    if (resp.status === 401 && service !== 'SystemService') {
+      clearToken();
+      unauthorizedHandler?.();
+      throw new Error(`${service}.${method}: 未登录或登录已过期`);
+    }
     if (!resp.ok) {
       throw new Error(`${service}.${method} failed: HTTP ${resp.status} ${text.slice(0, 200)}`);
     }
@@ -245,6 +303,11 @@ export const api = {
   },
   logs: {
     get: (): Promise<LogEntry[]> => callBinding('LogService', 'GetLogs'),
+  },
+  auth: {
+    status: (): Promise<AuthStatusDTO> => callBinding('SystemService', 'AuthStatus'),
+    login: (username: string, password: string): Promise<LoginResult> =>
+      callBinding('SystemService', 'Login', username, password),
   },
   system: {
     status: () => callBinding('SystemService', 'GetStatus'),

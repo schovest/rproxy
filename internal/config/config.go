@@ -14,6 +14,26 @@ import (
 type ServerConfig struct {
 	ControlAddr string `toml:"control_addr"`
 	PidFile     string `toml:"pid_file"`
+
+	// AuthUsername/AuthPassword enable JWT authentication for Web API clients
+	// that connect from a non-loopback address. Loopback clients are always
+	// trusted. Both fields must be set together; leaving them empty disables
+	// authentication.
+	AuthUsername string `toml:"auth_username,omitempty"`
+	AuthPassword string `toml:"auth_password,omitempty"`
+}
+
+// AuthEnabled reports whether credentials are configured.
+func (s *ServerConfig) AuthEnabled() bool {
+	return s.AuthUsername != "" && s.AuthPassword != ""
+}
+
+// validateAuth rejects half-configured credentials.
+func (s *ServerConfig) validateAuth() error {
+	if (s.AuthUsername == "") != (s.AuthPassword == "") {
+		return fmt.Errorf("[server] auth_username and auth_password must be set together")
+	}
+	return nil
 }
 
 type Rule struct {
@@ -135,6 +155,9 @@ func Parse(path string) (*Config, error) {
 	if cfg.Server.PidFile == "" {
 		cfg.Server.PidFile = os.TempDir() + "/rproxy.pid"
 	}
+	if err := cfg.Server.validateAuth(); err != nil {
+		return nil, err
+	}
 	if cfg.TCP.KeepAlive == nil {
 		cfg.TCP.KeepAlive = boolPtr(true)
 	}
@@ -170,6 +193,9 @@ func ParseString(content string) (*Config, error) {
 	}
 	if cfg.Server.PidFile == "" {
 		cfg.Server.PidFile = os.TempDir() + "/rproxy.pid"
+	}
+	if err := cfg.Server.validateAuth(); err != nil {
+		return nil, err
 	}
 	if cfg.TCP.KeepAlive == nil {
 		cfg.TCP.KeepAlive = boolPtr(true)
