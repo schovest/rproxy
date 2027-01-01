@@ -77,6 +77,18 @@ export interface RuleStats {
   conn_total: number;
 }
 
+export interface LoginResult {
+  token: string;
+  expires_at: number;
+  username: string;
+}
+
+export interface AuthStatusDTO {
+  required: boolean;
+  authenticated: boolean;
+  username: string;
+}
+
 export interface LogEntry {
   timestamp: string;
   level: number;
@@ -90,6 +102,41 @@ export function setMode(desktop: boolean) {
   isDesktop = desktop;
 }
 
+// --- Auth token (JWT, signed with a per-process secret) ---
+
+const TOKEN_STORAGE_KEY = 'rproxy_token';
+
+export function getToken(): string {
+  try {
+    return localStorage.getItem(TOKEN_STORAGE_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+export function setToken(token: string): void {
+  try {
+    localStorage.setItem(TOKEN_STORAGE_KEY, token);
+  } catch {
+    /* private mode / quota: keep the in-memory flow working */
+  }
+}
+
+export function clearToken(): void {
+  try {
+    localStorage.removeItem(TOKEN_STORAGE_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
+let unauthorizedHandler: (() => void) | null = null;
+
+/** Called when the API answers 401, i.e. the token expired or the server restarted. */
+export function setUnauthorizedHandler(fn: (() => void) | null): void {
+  unauthorizedHandler = fn;
+}
+
 // --- WebSocket singleton for server-pushed events ---
 
 type EventHandler = (data: any) => void;
@@ -97,6 +144,8 @@ const eventHandlers: Map<string, Set<EventHandler>> = new Map();
 let ws: WebSocket | null = null;
 let reconnectDelay = 1000;
 const MAX_RECONNECT_DELAY = 30_000;
+const STABLE_CONNECTION_MS = 5_000;
+let openedAt = 0;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
 function ensureWebSocket(): void {
@@ -105,7 +154,10 @@ function ensureWebSocket(): void {
     return;
   }
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const url = `${proto}//${window.location.host}/ws`;
+  const token = getToken();
+  // Browsers cannot set headers on the WebSocket handshake, so the token rides
+  // in the query string; the server accepts it there for /ws only.
+  const url = `${proto}//${window.location.host}/ws${token ? `?token=${encodeURIComponent(token)}` : ''}`;
   try {
     ws = new WebSocket(url);
   } catch (e) {
@@ -118,7 +170,7 @@ function ensureWebSocket(): void {
     reconnectTimer = null;
   }
   ws.onopen = () => {
-    reconnectDelay = 1000;
+    openedAt = Date.now();
   };
   ws.onmessage = (ev) => {
     let payload: { event?: string; data?: any };
@@ -136,6 +188,12 @@ function ensureWebSocket(): void {
   };
   ws.onclose = () => {
     ws = null;
+    // Only treat a connection that stayed up as healthy; otherwise an
+    // accept-then-drop server would reset the backoff on every attempt.
+    if (openedAt > 0 && Date.now() - openedAt >= STABLE_CONNECTION_MS) {
+      reconnectDelay = 1000;
+    }
+    openedAt = 0;
     scheduleReconnect();
   };
   ws.onerror = (ev) => {
@@ -147,12 +205,16 @@ function ensureWebSocket(): void {
 function scheduleReconnect(): void {
   if (reconnectTimer) return;
   if (eventHandlers.size === 0) return;
+  // Jitter (+-50%) keeps many tabs from reconnecting in lockstep after a restart.
+  const delay = Math.min(reconnectDelay * (0.5 + Math.random()), MAX_RECONNECT_DELAY);
+  reconnectDelay = Math.min(reconnectDelay * 2, MAX_RECONNECT_DELAY);
   reconnectTimer = setTimeout(() => {
     reconnectTimer = null;
-    reconnectDelay = Math.min(reconnectDelay * 2, MAX_RECONNECT_DELAY);
     ensureWebSocket();
-  }, reconnectDelay);
+  }, delay);
 }
+
+const REQUEST_TIMEOUT_MS = 15_000;
 
 export function onEvent(name: string, handler: EventHandler): () => void {
   let set = eventHandlers.get(name);
@@ -181,14 +243,44 @@ async function callBinding(service: string, method: string, ...args: any[]): Pro
     }
   }
 
-  const resp = await fetch(`/api/${service}/${method}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(args),
-  });
-  const data = await resp.json();
-  if (data.error) throw new Error(data.error);
-  return data.result;
+  const url = `/api/${service}/${method}`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  try {
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(args),
+      signal: controller.signal,
+    });
+    const text = await resp.text();
+    if (resp.status === 401 && service !== 'SystemService') {
+      clearToken();
+      unauthorizedHandler?.();
+      throw new Error(`${service}.${method}: 未登录或登录已过期`);
+    }
+    if (!resp.ok) {
+      throw new Error(`${service}.${method} failed: HTTP ${resp.status} ${text.slice(0, 200)}`);
+    }
+    let data: { result?: any; error?: string };
+    try {
+      data = JSON.parse(text);
+    } catch {
+      throw new Error(`${service}.${method}: invalid JSON response`);
+    }
+    if (data.error) throw new Error(data.error);
+    return data.result;
+  } catch (e) {
+    if (e instanceof DOMException && e.name === 'AbortError') {
+      throw new Error(`${service}.${method} timed out after ${REQUEST_TIMEOUT_MS}ms`);
+    }
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export const api = {
@@ -211,6 +303,11 @@ export const api = {
   },
   logs: {
     get: (): Promise<LogEntry[]> => callBinding('LogService', 'GetLogs'),
+  },
+  auth: {
+    status: (): Promise<AuthStatusDTO> => callBinding('SystemService', 'AuthStatus'),
+    login: (username: string, password: string): Promise<LoginResult> =>
+      callBinding('SystemService', 'Login', username, password),
   },
   system: {
     status: () => callBinding('SystemService', 'GetStatus'),

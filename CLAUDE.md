@@ -86,6 +86,8 @@ internal/
     app.go               App struct, startAPIServer, go:embed frontend/dist
     app_server.go        Server-mode entry (no Wails)
     app_desktop.go       Desktop-mode entry (Wails + file log)
+    auth.go              Authenticator: HS256 JWT (secret per process), login lockout,
+                         IsLoopbackAddr; loopback clients bypass auth
     bindings.go          RuleService, StatsService, LogService, SystemService + ProxyConfigDTO
     webserver.go         WebServer: HTTP mux (explicit routes per API method),
                          wrapToPOST, handleCallBinding, dispatch*Service, WebSocket handler
@@ -97,7 +99,7 @@ frontend/
     App.svelte           Root layout + router
     lib/
       api.ts             callBinding (HTTP→Go bindings), onEvent (WebSocket), RuleDTO type
-      stores/            Svelte stores: rules.ts, stats.ts, logs.ts, settings.ts
+      stores/            Svelte stores: rules.ts, stats.ts, logs.ts, settings.ts, auth.ts
       theme.ts           Dark/light theme toggle
     components/
       RuleModal.svelte   Add/edit rule modal form
@@ -106,6 +108,7 @@ frontend/
       LogEntry.svelte    Single log line
       ThemeToggle.svelte Theme switch button
     routes/
+      LoginPage.svelte   Login form shown when the server requires a token
       MonitorPage.svelte Dashboard / monitor
       RulesPage.svelte   Rule table + filters
       LogsPage.svelte    Live log viewer
@@ -200,6 +203,8 @@ copies the resources into `cmd/rproxy-launcher/` for the launcher exes.
 [server]
 control_addr = "127.0.0.1:9527"   # daemon IPC listener
 pid_file = "/tmp/rproxy.pid"      # PID file path
+auth_username = ""                # optional: non-loopback clients must log in
+auth_password = ""                # must be set together with auth_username
 
 [tcp]
 keepalive = true                  # enable TCP keep-alive on listener + upstream
@@ -247,6 +252,7 @@ forward_ws_headers = true         # forward WS handshake headers + subprotocols 
 | `proxy.type` (global) | `socks5` or `http` |
 | `proxy.address` (global) | `host:port`, required when type is set |
 | transparent options | per-rule toggles, default `true`; ignored for tcp/udp |
+| `auth_username`/`auth_password` | both or neither; enables JWT auth for non-loopback clients |
 
 `Rule.Enabled` uses `*bool` to distinguish absent (defaults to true) from explicit false. `mode` field is deprecated and ignored.
 
@@ -371,7 +377,9 @@ so CLI commands work against it.
 
 All web modes serve the API at `/api/*`, WebSocket at `/ws`, frontend at `/`. The frontend uses `callBinding` which tries Wails bindings first, falls back to HTTP POST.
 
-**API Protocol:** POST `/api/{Service}/{Method}`, body = JSON array of positional args, response = `{"result": <value>}` on success or `{"error": "<message>"}` on failure.
+**API Protocol:** POST `/api/{Service}/{Method}`, body = JSON array of positional args, response = `{"result": <value>}` on success or `{"error": "<message>"}` on failure. Requests must send `Content-Type: application/json` (415 otherwise) and no CORS headers are emitted.
+
+**Authentication:** `internal/ui/auth.go` issues an HS256 JWT whose secret is random per process (tokens die on restart, TTL 12h). When `[server] auth_username/auth_password` are set, `WebServer.guardAuth` requires a token for every `/api/*` and `/ws` request whose `RemoteAddr` is not loopback; `/api/SystemService/Login` and `/api/SystemService/AuthStatus` stay open, and `/ws` accepts `?token=` because browsers cannot set handshake headers. Passwords are compared in constant time, 5 failures lock a client IP for 30s, and the frontend stores the token in localStorage and shows `LoginPage.svelte` when a 401 arrives. Loopback clients (CLI, desktop window) never need a login.
 
 **CRITICAL — Adding a new API method requires all of:**
 1. Go method on the service struct (`internal/ui/bindings.go`)
@@ -513,7 +521,6 @@ Config tests use `ParseString()` for inline TOML or `t.TempDir()` + `os.WriteFil
 
 ## 12. Known Issues
 
-- **`TestUpdateRule` fails under `-race`:** `TCPProxy.Serve` reads `p.listener` while `Close` writes it. Race exists since v1.0.1. Use `make test` (no `-race`) for now. Fix: add mutex guarding `listener` field in `TCPProxy`.
 - **`nhooyr.io/websocket` is deprecated** — the library moved to `github.com/coder/websocket`. All WS code currently uses the deprecated import. Migration is tracked separately.
 
 ---

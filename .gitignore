@@ -33,3 +33,10 @@ node_modules/
 
 # Claude Code
 .claude/
+
+# Local smoke-test scratch dirs
+.smoke/
+.npm-cache/
+
+# Go build cache used by sandboxed builds
+.cache/

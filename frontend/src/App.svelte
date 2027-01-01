@@ -6,12 +6,20 @@
   import MonitorPage from './routes/MonitorPage.svelte';
   import LogsPage from './routes/LogsPage.svelte';
   import SettingsPage from './routes/SettingsPage.svelte';
+  import LoginPage from './routes/LoginPage.svelte';
+  import { onMount } from 'svelte';
 
   import { setTheme, getTheme } from '$lib/theme';
+  import { authStore, installUnauthorizedHandler, logout, refreshAuthStatus } from '$lib/stores/auth';
 
   let activePage = $state('rules');
 
   setTheme(getTheme());
+
+  onMount(() => {
+    installUnauthorizedHandler();
+    refreshAuthStatus();
+  });
 
   const pages: Record<string, any> = {
     rules: RulesPage,
@@ -21,9 +29,15 @@
   };
 </script>
 
+{#if $authStore.required && !$authStore.authenticated}
+  <LoginPage />
+{:else}
 <div class="app-layout">
   <Sidebar {activePage} onchange={(p) => activePage = p}>
     {#snippet footer()}
+      {#if $authStore.required && $authStore.authenticated}
+        <button class="logout" onclick={logout} title="退出登录">退出</button>
+      {/if}
       <ThemeToggle />
     {/snippet}
   </Sidebar>
@@ -34,6 +48,7 @@
     {/if}
   </main>
 </div>
+{/if}
 
 <style>
   :global(:root) {
@@ -50,4 +65,15 @@
   }
   .app-layout { display: flex; min-height: 100vh; background: var(--bg); color: var(--text); }
   .main-content { flex: 1; padding: 24px; overflow-y: auto; }
+  .logout {
+    margin-right: 8px;
+    padding: 4px 10px;
+    font-size: 12px;
+    color: var(--text-muted);
+    background: transparent;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .logout:hover { color: var(--text); background: var(--hover-bg); }
 </style>

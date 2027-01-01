@@ -1,5 +1,13 @@
 [server]
-control_addr = "127.0.0.1:9529"
+control_addr = "127.0.0.1:9527"
+# pid_file = "/tmp/rproxy.pid"
+
+# Web API 认证（可选）。设置后，来自非回环地址的请求必须先用
+# POST /api/SystemService/Login 换取 JWT；127.0.0.1 / ::1 直接放行。
+# 令牌用每次启动随机生成的密钥签名，重启即失效（默认有效期 12h）。
+# 两个字段必须同时设置或同时留空；留空时非回环访问完全开放，启动会告警。
+# auth_username = "admin"
+# auth_password = "change-me"
 [tcp]
 keepalive = true
 

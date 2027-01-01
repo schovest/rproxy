@@ -7,9 +7,33 @@
   let isEditing = $derived(editRule !== undefined);
   let name = $state(editRule?.name ?? '');
   let protocol = $state(editRule?.protocol ?? 'tcp');
-  let localAddr = $state(editRule?.local_addr ?? '');
   let remoteAddr = $state(editRule?.remote_addr ?? '');
   let upstream = $state(editRule?.upstream ?? '');
+
+  // The listen address is edited as bind address + port: the bind address is a
+  // choice between the two common hosts and a free-form value, so users do not
+  // have to remember the "host:port" syntax.
+  const KNOWN_BIND_HOSTS = ['0.0.0.0', '127.0.0.1'];
+
+  function splitLocalAddr(addr: string | undefined): { host: string; port: string } {
+    if (!addr) return { host: '0.0.0.0', port: '' };
+    const i = addr.lastIndexOf(':');
+    if (i === -1) return { host: '0.0.0.0', port: addr };
+    const host = addr.slice(0, i).replace(/^\[|\]$/g, '') || '0.0.0.0';
+    return { host, port: addr.slice(i + 1) };
+  }
+
+  function joinLocalAddr(host: string, port: string): string {
+    return (host.includes(':') ? `[${host}]` : host) + ':' + port;
+  }
+
+  const initialLocal = splitLocalAddr(editRule?.local_addr);
+  let bindMode = $state(KNOWN_BIND_HOSTS.includes(initialLocal.host) ? initialLocal.host : 'custom');
+  let bindHost = $state(initialLocal.host);
+  let localPort = $state(initialLocal.port);
+  let effectiveHost = $derived(bindMode === 'custom' ? bindHost.trim() : bindMode);
+  let localAddr = $derived(joinLocalAddr(effectiveHost, String(localPort ?? '').trim()));
+
   let proxyMode = $state(editRule?.proxy === 'direct' ? 'direct' : editRule?.proxy ? 'custom' : 'inherit');
   let proxyUrl = $state(editRule?.proxy && editRule.proxy !== 'direct' ? editRule.proxy : '');
   let rewriteReferer = $state(editRule?.rewrite_referer ?? true);
@@ -40,6 +64,15 @@
   async function handleSubmit(e: Event) {
     e.preventDefault();
     error = '';
+    const portText = String(localPort ?? '').trim();
+    if (!/^\d+$/.test(portText) || Number(portText) > 65535) {
+      error = '本地端口需为 0-65535 的整数';
+      return;
+    }
+    if (bindMode === 'custom' && !bindHost.trim()) {
+      error = '请填写自定义绑定地址';
+      return;
+    }
     if (remoteAddr !== '') {
       const lastColon = remoteAddr.lastIndexOf(':');
       const port = lastColon !== -1 ? parseInt(remoteAddr.slice(lastColon + 1), 10) : NaN;
@@ -101,10 +134,26 @@
           <option value="ws">WebSocket</option>
         </select>
       </div>
-      <div class="form-group">
-        <label for="rule-local-addr">本地地址</label>
-        <input id="rule-local-addr" type="text" bind:value={localAddr} placeholder="0.0.0.0:8080" required />
+      <div class="form-row">
+        <div class="form-group">
+          <label for="rule-bind-mode">绑定地址</label>
+          <select id="rule-bind-mode" bind:value={bindMode}>
+            <option value="0.0.0.0">0.0.0.0（所有网卡）</option>
+            <option value="127.0.0.1">127.0.0.1（仅本机）</option>
+            <option value="custom">自定义…</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="rule-local-port">本地端口</label>
+          <input id="rule-local-port" type="number" min="0" max="65535" bind:value={localPort} placeholder="8080" required />
+        </div>
       </div>
+      {#if bindMode === 'custom'}
+        <div class="form-group">
+          <label for="rule-bind-host">自定义绑定地址</label>
+          <input id="rule-bind-host" type="text" bind:value={bindHost} placeholder="192.168.1.10" required />
+        </div>
+      {/if}
       {#if isL4}
         <div class="form-group">
           <label for="rule-remote-addr">远程地址</label>
@@ -179,12 +228,13 @@
 
 <style>
   .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 100; }
-  .modal { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); background: var(--card-bg); border-radius: 12px; padding: 24px; width: 480px; max-width: 90vw; z-index: 101; border: 1px solid var(--border); }
+  .modal { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); background: var(--card-bg); border-radius: 12px; padding: 24px; width: 480px; max-width: 90vw; max-height: 90vh; overflow-y: auto; z-index: 101; border: 1px solid var(--border); }
   .modal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
   .modal-header h3 { margin: 0; color: var(--text); }
   .modal-close { background: none; border: none; color: var(--text-muted); font-size: 1.2rem; cursor: pointer; }
   .modal-close:hover { color: var(--text); }
   .form-group { margin-bottom: 12px; }
+  .form-row { display: grid; grid-template-columns: 1fr 140px; gap: 12px; }
   .form-group label { display: block; margin-bottom: 4px; font-size: 0.85rem; color: var(--text-muted); }
   .form-group input, .form-group select { width: 100%; padding: 8px 12px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font-size: 0.9rem; }
   .form-group input:focus, .form-group select:focus { outline: none; border-color: var(--accent); }

@@ -7,6 +7,65 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 变更
+- **规则表单拆分监听地址**：原先要手写 `host:port` 的「本地地址」改为「绑定地址 + 本地端口」两项。绑定地址是下拉选项（`0.0.0.0` 所有网卡 / `127.0.0.1` 仅本机 / 自定义），本地端口为 0-65535 的数字输入；提交时仍组装为 `host:port` 写入 `local_addr`，编辑已有规则时自动拆回两项（IPv6 地址自动补方括号）。
+- **规则弹窗适配矮窗口**：`max-height: 90vh` + 内部滚动，小屏上表单变长后不会把提交按钮挤出视口。
+
+### 修复（认证闭环）
+- **规则变更后重启会静默关闭认证**：`saveConfig` 复用 `ExportConfig` 的 TOML，而 `ExportConfig` 从不写 `auth_username/auth_password`，于是任何一次新增/暂停/删除规则都会把凭据从配置文件里抹掉，下次启动 `Enabled()` 为 false，整个 Web UI 与 API 对局域网敞开。现在拆分为 `exportConfig(includeSecrets bool)`：落盘保留凭据，面向用户的 `ExportConfig()` 继续不含密码（避免通过 API/文本框泄露）。
+
+
+### Added
+
+- Web UI / API 支持 JWT 认证：在 `[server]` 配置 `auth_username` +
+  `auth_password` 后，来自非回环地址的请求必须先用
+  `POST /api/SystemService/Login` 换取令牌（`Authorization: Bearer`，`/ws`
+  用 `?token=`），`127.0.0.1`/`::1` 始终免认证。签名密钥每次启动随机生成
+  （重启即失效），令牌默认 12h；密码常时比较，连续 5 次失败锁定来源 IP 30s。
+  前端新增登录页，令牌失效（401）时自动回到登录页；凭据不会被导出。
+
+### Fixed
+
+- 删除/暂停/更新规则不再冻结整个控制面：`Close()` 现在主动断开活跃连接
+  并立刻返回（TCP/HTTP/WS），daemon 也不再持有 `rulesMu` 期间关闭代理。
+  此前一条空闲连接就能让 `RemoveRule` 永久阻塞，连带所有 IPC/UI 操作卡死。
+- `UpdateRule`/`ResumeRule` 失败时回滚，规则不再凭空消失；`TCPProxy` 的
+  `listener`/`WaitGroup` 并发访问修复，`go test -race ./internal/...` 恢复通过。
+- WS 代理不再继承库默认的 32 KiB 单消息上限（大帧此前被直接断连）；WS 规则
+  重新尊重规则级/全局 `Dialer`（此前静默绕过上游代理）；HTTP/WS 反代保留上游
+  URL 自带的 query string。
+- HTTP CONNECT 代理认证改为标准 Base64（此前是百分号编码的 `user:pass`，
+  带认证的上游代理必然返回 407）；上游拨号改为尊重 context 并带 10s 超时。
+- TCP 代理支持半关闭：客户端 `CloseWrite` 后仍能收到上游回复。
+- HTTP 反代的上游错误改走 `internal/logger` 并返回 502，不再落到标准库日志。
+- 配置持久化不再丢数据：`saveConfig` 用唯一临时文件 + 串行化写入（并发保存
+  不再互相截断），`ExportConfig` 保留规则的 `plugins` 字段（此前经 UI/CLI
+  保存一次就会静默清空插件列表）。
+- 设置页修改全局上游代理现在立即生效：`SetProxyConfig` 重建所有运行中规则的
+  dialer；配置导入改为原子换表，任一规则启动失败则恢复旧配置并返回错误
+  （此前会先删光旧规则，再静默丢弃失败的规则）。
+- pid 文件具备排他性：第二个实例会因「已在运行」而启动失败；崩溃遗留的过期
+  pid 文件会被识别并替换；`Close` 不再删除不属于当前进程的 pid 文件。
+- IPC 控制端点增加 30s 读写超时与 64 个并发连接上限，空闲客户端不再无限占用
+  goroutine；关闭服务器时的 accept 忙等也一并修复。
+- 实时事件恢复：`rules:changed` 与 `stats:update` 现在通过 `/ws` 真正推送
+  （此前 `EmitEvent` 是空函数，监控页只在挂载时取一次数据）；慢客户端丢帧而
+  不是阻塞 daemon。
+- HTTP API/WS/反代服务补上 `ReadHeaderTimeout`（10s）与 `IdleTimeout`（90s），
+  半截请求（Slowloris）不再能长期占住连接；取消 App context 会关闭 HTTP 服务。
+- UDP 代理不再按包起 goroutine：单会话单读协程，`clientMap` 上限 1024 个会话，
+  `ConnCount` 改为统计存活会话（此前统计在途包数），`Close` 会关闭上游 socket
+  并等待读协程退出。
+- Web API 只接受 `Content-Type: application/json`（挡掉浏览器跨站「简单请求」），
+  并且不再返回 `Access-Control-Allow-Origin: *`；前端改为同源调用，行为不变。
+- 前端 API 调用加 15s 超时，并检查 HTTP 状态与响应体（此前后端返回 HTML 错误页
+  时只报 `Unexpected token`）；WebSocket 重连加入抖动，且不再被「连上就断」的
+  服务端重置退避，避免每 1s 重连一次。
+- 文档修正：README 的 HTTP API 表改为真实的 `POST /api/{Service}/{Method}` +
+  位置参数协议并补全方法列表，Node 版本改为 Vite 8 要求的 `^20.19.0 || >=22.12.0`；
+  `config.example.toml` 的 `control_addr` 从 9529 改回 9527；补 `src/vite-env.d.ts`
+  让 `svelte-check` 归零。
+
 ## [1.5.2] - 2026-12-05
 
 ### Added

@@ -120,7 +120,7 @@ rproxy service unregister
 ### 前置要求
 
 - Go 1.26+
-- (可选) Node.js 18+ — 构建 Web UI 前端
+- (可选) Node.js `^20.19.0` 或 `>=22.12.0`（Vite 8 要求）— 构建 Web UI 前端
 - (可选) [Wails v3 CLI](https://wails.io/) — 桌面模式开发/构建
 
 ### 编译
@@ -294,6 +294,8 @@ CLI 通过读取 PID 文件自动发现守护进程的 IPC 地址。如果 PID �
 |------|--------|------|
 | `control_addr` | `127.0.0.1:9527` | IPC 控制地址，CLI 和 UI 通过此地址与守护进程通信 |
 | `pid_file` | `/tmp/rproxy.pid` | PID 文件路径，写入进程 PID 和控制地址，用于 CLI 自动发现 |
+| `auth_username` | 空（关闭） | Web API 用户名；设置后非回环地址需登录，见「远程访问与认证」 |
+| `auth_password` | 空（关闭） | Web API 密码，必须与 `auth_username` 同时设置 |
 
 ### `[[rules]]` 段
 
@@ -406,39 +408,85 @@ echo '{"type":"list"}' | nc 127.0.0.1 9527
 
 ## HTTP API (Web UI)
 
-Web UI 模式下，以下 HTTP 端点可用：
+Web UI 模式下，所有 API 方法统一为：
 
-| 方法 | 路径 | 说明 |
+```
+POST /api/{Service}/{Method}
+Content-Type: application/json
+Body: JSON 数组，依次是该方法的**位置参数**
+Response: {"result": <值>} 成功，{"error": "<消息>"} 失败
+```
+
+`Content-Type` 必须是 `application/json`（否则返回 415），API 不发送 CORS 头，
+只能从同源的 Web UI 调用。
+
+| 服务 | 方法 | 说明 |
 |------|------|------|
-| GET | `/api/rules/list` | 列出所有规则 |
-| POST | `/api/rules/add` | 添加规则 |
-| POST | `/api/rules/remove` | 删除规则 |
-| POST | `/api/rules/pause` | 暂停规则 |
-| POST | `/api/rules/resume` | 恢复规则 |
-| GET | `/api/stats/get` | 获取统计数据 |
-| GET | `/api/logs/get` | 获取日志 |
-| GET | `/api/system/status` | 系统状态 |
-| GET | `/api/system/export-config` | 导出配置 |
-| POST | `/api/system/import-config` | 导入配置 |
-| GET | `/ws` | WebSocket 实时日志流 |
+| RuleService | `ListRules` | 列出所有规则 |
+| RuleService | `AddRule` | 添加规则 |
+| RuleService | `UpdateRule` | 修改规则（第一个参数是原名） |
+| RuleService | `RemoveRule` | 删除规则 |
+| RuleService | `PauseRule` | 暂停规则 |
+| RuleService | `ResumeRule` | 恢复规则 |
+| StatsService | `GetStats` | 获取统计数据 |
+| LogService | `GetLogs` | 获取日志 |
+| SystemService | `GetStatus` | 系统状态 |
+| SystemService | `Shutdown` | 停止守护进程 |
+| SystemService | `ExportConfig` | 导出配置 |
+| SystemService | `ImportConfig` | 导入配置 |
+| SystemService | `GetProxyConfig` / `SetProxyConfig` | 读取/设置全局上游代理 |
+| — | `GET /ws` | WebSocket 事件流（`log:entry` / `rules:changed` / `stats:update`） |
 
 ### API 请求体示例
 
-添加规则：
+添加规则（参数顺序见 `internal/ui/bindings.go`）：
 
 ```bash
-curl -X POST http://localhost:9528/api/rules/add \
+curl -X POST http://localhost:9528/api/RuleService/AddRule \
   -H "Content-Type: application/json" \
-  -d '{"name":"test","localAddr":"0.0.0.0:9999","remoteAddr":"1.2.3.4:80","protocol":"tcp"}'
+  -d '["test","0.0.0.0:9999","1.2.3.4:80","","tcp","",true,true,true,true,true]'
 ```
 
 删除规则：
 
 ```bash
-curl -X POST http://localhost:9528/api/rules/remove \
+curl -X POST http://localhost:9528/api/RuleService/RemoveRule \
   -H "Content-Type: application/json" \
-  -d '{"name":"test"}'
+  -d '["test"]'
 ```
+
+## 远程访问与认证
+
+面板默认只建议监听回环地址。确需在局域网 / VPN 内访问（`--listen 0.0.0.0:9528`）时，
+在配置里设置用户名密码即可开启 JWT 认证：
+
+```toml
+[server]
+auth_username = "admin"
+auth_password = "change-me"
+```
+
+行为：
+
+| 来源地址 | 不带令牌 | 带有效令牌 |
+|----------|----------|------------|
+| `127.0.0.1` / `::1`（本机、桌面窗口、CLI 代理） | 放行 | 放行 |
+| 其他地址（局域网、VPN、容器网段） | `401` | 放行 |
+| 静态页面 `/`（HTML/JS/CSS） | 放行 | 放行 |
+
+- 登录：`POST /api/SystemService/Login`，body `["用户名","密码"]`，返回
+  `{"result":{"token":"...","expires_at":<unix>,"username":"..."}}`。
+  之后所有 API 请求带 `Authorization: Bearer <token>`；`/ws` 无法设置请求头，
+  改用 `ws://host/ws?token=<token>`（浏览器前端会自动这样连）。
+- 令牌是 HS256 JWT，**签名密钥每次启动随机生成**，所以重启后旧令牌全部失效，
+  前端会回到登录页。默认有效期 12 小时。修改密码需要重启进程。
+- 连续 5 次密码错误会锁定该来源 IP 30 秒（返回 `429`）。
+- `auth_username` / `auth_password` 必须成对设置，只设一个会启动失败。
+- 两个都留空时认证关闭，非回环访问保持开放（启动日志会告警）。这种情况下请自行
+  用反向代理或防火墙限制来源。
+- 凭据不会被 `ExportConfig` 导出，也不会回传给前端。
+- API 只接受 `Content-Type: application/json` 且不返回 CORS 头，所以别的网页无法
+  跨站调用控制面；认证令牌只从同源页面提交。
 
 ## 项目结构
 

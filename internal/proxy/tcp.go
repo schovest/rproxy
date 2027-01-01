@@ -22,7 +22,10 @@ type TCPProxy struct {
 	KeepAliveIdle time.Duration
 	Dialer        ProxyDialer
 
+	mu       sync.Mutex
 	listener net.Listener
+	conns    map[net.Conn]struct{}
+	closed   bool
 	stats    ProxyStats
 	wg       sync.WaitGroup
 }
@@ -36,7 +39,20 @@ func (p *TCPProxy) Stats() ProxyStatsSnapshot {
 }
 
 func (p *TCPProxy) Serve(ctx context.Context, listener net.Listener) error {
+	p.mu.Lock()
+	if p.closed {
+		// Close ran before Serve: release the listener instead of leaking the
+		// port and blocking forever on Accept.
+		p.mu.Unlock()
+		listener.Close()
+		return nil
+	}
 	p.listener = listener
+	if p.conns == nil {
+		p.conns = make(map[net.Conn]struct{})
+	}
+	p.mu.Unlock()
+
 	if p.KeepAlive {
 		idle := p.KeepAliveIdle
 		if idle == 0 {
@@ -67,26 +83,33 @@ func (p *TCPProxy) Serve(ctx context.Context, listener net.Listener) error {
 			}
 		}
 
+		p.mu.Lock()
+		if p.closed {
+			p.mu.Unlock()
+			conn.Close()
+			return nil
+		}
+		p.conns[conn] = struct{}{}
 		p.wg.Add(1)
+		p.mu.Unlock()
 		go p.handleConn(ctx, conn)
 	}
 }
 
 func (p *TCPProxy) handleConn(ctx context.Context, local net.Conn) {
 	defer p.wg.Done()
+	defer func() {
+		p.mu.Lock()
+		delete(p.conns, local)
+		p.mu.Unlock()
+	}()
 	defer local.Close()
 
 	p.stats.IncConn()
 	p.stats.IncTotal()
 	defer p.stats.DecConn()
 
-	var upstream net.Conn
-	var err error
-	if p.Dialer != nil {
-		upstream, err = p.Dialer.Dial("tcp", p.RemoteAddr)
-	} else {
-		upstream, err = net.Dial("tcp", p.RemoteAddr)
-	}
+	upstream, err := dialContext(p.Dialer)(ctx, "tcp", p.RemoteAddr)
 	if err != nil {
 		logger.Warnf(p.Name, "upstream dial %s: %v", p.RemoteAddr, err)
 		return
@@ -127,31 +150,64 @@ func (p *TCPProxy) handleConn(ctx context.Context, local net.Conn) {
 
 	go func() {
 		defer wg.Done()
-		defer cancel()
 		n, err := copyCount(upstream, local, &p.stats, "in")
 		if err != nil && err != io.EOF {
 			logger.Warnf(p.Name, "copy local->upstream: %v (bytes=%d)", err, n)
 		}
+		// Half-close instead of tearing down both directions: the upstream may
+		// still owe us a reply after the client finished sending.
+		closeWrite(upstream)
 	}()
 
 	go func() {
 		defer wg.Done()
-		defer cancel()
 		n, err := copyCount(local, upstream, &p.stats, "out")
 		if err != nil && err != io.EOF {
 			logger.Warnf(p.Name, "copy upstream->local: %v (bytes=%d)", err, n)
 		}
+		closeWrite(local)
 	}()
 
 	wg.Wait()
 }
 
-// Close shuts down the listener and waits for all active connections to drain.
-func (p *TCPProxy) Close() error {
-	if p.listener != nil {
-		err := p.listener.Close()
-		p.wg.Wait()
-		return err
+// closeWrite half-closes a connection when the transport supports it so the
+// peer keeps the chance to deliver an in-flight reply. Non-stream transports
+// fall back to a full close.
+func closeWrite(c net.Conn) {
+	if cw, ok := c.(interface{ CloseWrite() error }); ok {
+		cw.CloseWrite()
+		return
 	}
-	return nil
+	c.Close()
+}
+
+// Close shuts down the listener, terminates every live connection so in-flight
+// copies unblock, and waits for the handlers to finish. It is safe to call more
+// than once and before Serve.
+func (p *TCPProxy) Close() error {
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		p.wg.Wait()
+		return nil
+	}
+	p.closed = true
+	ln := p.listener
+	p.listener = nil
+	conns := make([]net.Conn, 0, len(p.conns))
+	for c := range p.conns {
+		conns = append(conns, c)
+	}
+	p.mu.Unlock()
+
+	var err error
+	if ln != nil {
+		err = ln.Close()
+	}
+	for _, c := range conns {
+		c.Close()
+	}
+	p.wg.Wait()
+	return err
 }

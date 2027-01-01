@@ -7,7 +7,9 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -54,6 +56,7 @@ type Daemon struct {
 	cfg        *config.Config
 	rules      map[string]*RuleInfo
 	rulesMu    sync.RWMutex
+	saveMu     sync.Mutex
 	nextOrder  int
 	ctx        context.Context
 	cancel     context.CancelFunc
@@ -115,7 +118,10 @@ func (d *Daemon) Start() error {
 			logger.Warnf(rule.Name, "failed to start rule: %v", err)
 		}
 	}
-	logger.SysInfof("daemon started with %d/%d rules active", len(d.rules), len(d.cfg.Rules))
+	d.rulesMu.RLock()
+	active := len(d.rules)
+	d.rulesMu.RUnlock()
+	logger.SysInfof("daemon started with %d/%d rules active", active, len(d.cfg.Rules))
 	return nil
 }
 
@@ -274,17 +280,11 @@ func (d *Daemon) UpdateRule(originalName string, rule config.Rule) error {
 		return err
 	}
 
-	// Stop the old rule
 	d.rulesMu.Lock()
 	info, exists := d.rules[originalName]
 	if !exists {
 		d.rulesMu.Unlock()
 		return fmt.Errorf("rule %q not found", originalName)
-	}
-	if info.Listener != nil {
-		if err := info.Proxy.Close(); err != nil {
-			logger.Warnf(originalName, "close proxy for update: %v", err)
-		}
 	}
 	// Options omitted by the caller inherit the previous values (e.g. a CLI
 	// update that only changes the upstream URL).
@@ -294,12 +294,28 @@ func (d *Daemon) UpdateRule(originalName string, rule config.Rule) error {
 	rule.RewriteCookie = coalesceBool(rule.RewriteCookie, info.Rule.RewriteCookie)
 	rule.ForwardWSHeaders = coalesceBool(rule.ForwardWSHeaders, info.Rule.ForwardWSHeaders)
 
+	oldRule := info.Rule
 	prevOrder := info.Order
+	d.rulesMu.Unlock()
+
+	// Closing a proxy can take as long as the slowest live connection, so it
+	// must happen outside rulesMu; otherwise every listing/stats call stalls.
+	if info.Listener != nil {
+		if err := info.Proxy.Close(); err != nil {
+			logger.Warnf(originalName, "close proxy for update: %v", err)
+		}
+	}
+	d.rulesMu.Lock()
 	delete(d.rules, originalName)
 	d.rulesMu.Unlock()
 
 	// Start the new rule, preserving the original position in listings.
 	if err := d.addRule(rule, prevOrder); err != nil {
+		// A failed update must not silently drop the rule: restore the old
+		// configuration so the rule keeps serving what it served before.
+		if rerr := d.addRule(oldRule, prevOrder); rerr != nil {
+			logger.SysErrorf("restore rule %q after failed update: %v", originalName, rerr)
+		}
 		return err
 	}
 
@@ -315,12 +331,15 @@ func (d *Daemon) RemoveRule(name string) error {
 		d.rulesMu.Unlock()
 		return fmt.Errorf("rule %q not found", name)
 	}
+	delete(d.rules, name)
+	d.rulesMu.Unlock()
+
+	// Close outside the lock: draining live connections must not freeze the
+	// rest of the control plane.
 	if err := info.Proxy.Close(); err != nil {
 		logger.Warnf(name, "close proxy: %v", err)
 	}
-	delete(d.rules, name)
 	logger.Infof(name, "rule removed")
-	d.rulesMu.Unlock()
 
 	d.saveConfig()
 	return nil
@@ -335,14 +354,22 @@ func (d *Daemon) PauseRule(name string) error {
 		d.rulesMu.Unlock()
 		return fmt.Errorf("rule %q not found", name)
 	}
+	d.rulesMu.Unlock()
+
 	if err := info.Proxy.Close(); err != nil {
 		logger.Warnf(name, "pause close: %v", err)
 	}
-	info.Listener = nil
-	info.StartedAt = time.Time{}
-	info.Rule.Enabled = boolPtr(false)
-	logger.Infof(name, "rule paused")
+
+	d.rulesMu.Lock()
+	// Re-check: the rule may have been removed while it was draining.
+	if cur, ok := d.rules[name]; ok && cur == info {
+		cur.Proxy = &noopProxy{}
+		cur.Listener = nil
+		cur.StartedAt = time.Time{}
+		cur.Rule.Enabled = boolPtr(false)
+	}
 	d.rulesMu.Unlock()
+	logger.Infof(name, "rule paused")
 
 	d.saveConfig()
 	return nil
@@ -351,22 +378,24 @@ func (d *Daemon) PauseRule(name string) error {
 // ResumeRule restarts a previously paused rule. Updates Enabled=true and
 // persists the config.
 func (d *Daemon) ResumeRule(name string) error {
-	d.rulesMu.RLock()
+	d.rulesMu.Lock()
 	info, exists := d.rules[name]
 	if !exists {
-		d.rulesMu.RUnlock()
+		d.rulesMu.Unlock()
 		return fmt.Errorf("rule %q not found", name)
 	}
 	rule := info.Rule
 	prevOrder := info.Order
 	rule.Enabled = boolPtr(true)
-	d.rulesMu.RUnlock()
-
-	d.rulesMu.Lock()
 	delete(d.rules, name)
 	d.rulesMu.Unlock()
 
 	if err := d.addRule(rule, prevOrder); err != nil {
+		// Keep the paused entry so a failed resume does not lose the rule.
+		d.rulesMu.Lock()
+		info.Rule.Enabled = boolPtr(false)
+		d.rules[name] = info
+		d.rulesMu.Unlock()
 		return err
 	}
 	d.saveConfig()
@@ -473,12 +502,27 @@ func (d *Daemon) ListRuleDTOs() []RuleDTO {
 	return result
 }
 
-// ExportConfig serializes the current daemon configuration as TOML.
+// ExportConfig serializes the current daemon configuration as TOML for humans
+// (the UI textarea and the SystemService.ExportConfig API). Credentials are
+// omitted on purpose; saveConfig uses exportConfig(true) so that rewriting the
+// file never disables authentication.
 func (d *Daemon) ExportConfig() (string, error) {
+	return d.exportConfig(false)
+}
+
+// exportConfig serializes the daemon configuration. When includeSecrets is set
+// the auth credentials are written too, which is required for config-file
+// persistence.
+func (d *Daemon) exportConfig(includeSecrets bool) (string, error) {
 	var buf bytes.Buffer
 	buf.WriteString("[server]\n")
 	buf.WriteString(fmt.Sprintf("control_addr = %q\n", d.cfg.Server.ControlAddr))
-	buf.WriteString(fmt.Sprintf("pid_file = %q\n\n", d.cfg.Server.PidFile))
+	buf.WriteString(fmt.Sprintf("pid_file = %q\n", d.cfg.Server.PidFile))
+	if includeSecrets && d.cfg.Server.AuthUsername != "" {
+		buf.WriteString(fmt.Sprintf("auth_username = %q\n", d.cfg.Server.AuthUsername))
+		buf.WriteString(fmt.Sprintf("auth_password = %q\n", d.cfg.Server.AuthPassword))
+	}
+	buf.WriteString("\n")
 
 	buf.WriteString("[tcp]\n")
 	buf.WriteString(fmt.Sprintf("keepalive = %v\n\n", d.cfg.TCP.IsKeepAlive()))
@@ -513,6 +557,13 @@ func (d *Daemon) ExportConfig() (string, error) {
 		buf.WriteString(fmt.Sprintf("protocol = %q\n", info.Rule.Protocol))
 		if info.Rule.Proxy != "" {
 			buf.WriteString(fmt.Sprintf("proxy = %q\n", info.Rule.Proxy))
+		}
+		if len(info.Rule.Plugins) > 0 {
+			quoted := make([]string, len(info.Rule.Plugins))
+			for i, name := range info.Rule.Plugins {
+				quoted[i] = fmt.Sprintf("%q", name)
+			}
+			buf.WriteString(fmt.Sprintf("plugins = [%s]\n", strings.Join(quoted, ", ")))
 		}
 		switch info.Rule.Protocol {
 		case "http":
@@ -558,43 +609,139 @@ func (d *Daemon) saveConfig() {
 	if d.configPath == "" {
 		return
 	}
+	d.saveMu.Lock()
+	defer d.saveMu.Unlock()
 
-	content, err := d.ExportConfig()
+	content, err := d.exportConfig(true)
 	if err != nil {
 		logger.SysErrorf("failed to export config: %v", err)
 		return
 	}
 
-	tmpPath := d.configPath + ".tmp"
-	if err := os.WriteFile(tmpPath, []byte(content), 0644); err != nil {
-		logger.SysErrorf("failed to write config tmp: %v", err)
-		return
-	}
-	if err := os.Rename(tmpPath, d.configPath); err != nil {
-		logger.SysErrorf("failed to rename config: %v", err)
-		return
+	if err := writeFileAtomic(d.configPath, []byte(content), 0644); err != nil {
+		logger.SysErrorf("failed to save config: %v", err)
 	}
 }
 
+// writeFileAtomic writes data to path via a unique temp file in the same
+// directory and an atomic rename. A fixed temp name would make concurrent
+// writers truncate each other's file and fail the rename.
+func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(path)
+	f, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := f.Name()
+	defer os.Remove(tmpPath)
+
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmpPath, perm); err != nil {
+		return err
+	}
+	return os.Rename(tmpPath, path)
+}
+
 func (d *Daemon) SetProxyConfig(proxyCfg config.ProxyConfig) {
+	d.rulesMu.Lock()
 	d.cfg.Proxy = proxyCfg
+	d.rulesMu.Unlock()
+
+	// Rebuild every active rule so the new upstream proxy takes effect now
+	// instead of after a daemon restart.
+	for _, info := range d.ListRules() {
+		if info.Listener == nil {
+			continue
+		}
+		if err := d.UpdateRule(info.Rule.Name, info.Rule); err != nil {
+			logger.Warnf(info.Rule.Name, "restart after proxy change: %v", err)
+		}
+	}
 	d.saveConfig()
 }
 
 // ImportConfig replaces the current configuration with the provided TOML
 // content, restarts all rules, and persists the config.
 func (d *Daemon) ImportConfig(tomlContent string) error {
-	cfg, err := config.ParseString(tomlContent)
+	newCfg, err := config.ParseString(tomlContent)
 	if err != nil {
 		return err
 	}
-	for _, info := range d.ListRules() {
-		d.RemoveRule(info.Rule.Name)
+
+	// Swap the rule table atomically, then stop the old rules outside the lock.
+	d.rulesMu.Lock()
+	oldCfg := d.cfg
+	oldRules := make([]*RuleInfo, 0, len(d.rules))
+	for _, info := range d.rules {
+		oldRules = append(oldRules, info)
 	}
-	d.cfg = cfg
+	d.rules = make(map[string]*RuleInfo)
+	d.cfg = newCfg
+	d.rulesMu.Unlock()
+
+	closeAll := func(infos []*RuleInfo) {
+		for _, info := range infos {
+			if err := info.Proxy.Close(); err != nil {
+				logger.Warnf(info.Rule.Name, "close for import: %v", err)
+			}
+		}
+	}
+	closeAll(oldRules)
+
 	if err := d.Start(); err != nil {
 		return err
 	}
+
+	// Start only logs per-rule failures; treat any missing rule as a failed
+	// import so the previous configuration can be restored instead of wiped.
+	d.rulesMu.RLock()
+	missing := 0
+	for _, rule := range newCfg.Rules {
+		if _, ok := d.rules[rule.Name]; !ok {
+			missing++
+		}
+	}
+	newInfos := make([]*RuleInfo, 0, len(d.rules))
+	for _, info := range d.rules {
+		newInfos = append(newInfos, info)
+	}
+	d.rulesMu.RUnlock()
+
+	if missing > 0 {
+		d.rulesMu.Lock()
+		d.rules = make(map[string]*RuleInfo)
+		d.cfg = oldCfg
+		d.rulesMu.Unlock()
+		closeAll(newInfos)
+
+		for _, info := range oldRules {
+			if !info.Rule.IsEnabled() {
+				d.rulesMu.Lock()
+				d.rules[info.Rule.Name] = &RuleInfo{
+					Rule:  info.Rule,
+					Order: info.Order,
+					Proxy: &noopProxy{},
+				}
+				d.rulesMu.Unlock()
+				continue
+			}
+			if err := d.addRule(info.Rule, info.Order); err != nil {
+				logger.SysErrorf("restore rule %q after failed import: %v", info.Rule.Name, err)
+			}
+		}
+		return fmt.Errorf("import failed: %d rule(s) could not start; previous configuration restored", missing)
+	}
+
 	d.saveConfig()
 	return nil
 }
@@ -605,11 +752,15 @@ func (d *Daemon) Shutdown() {
 	d.cancel()
 
 	d.rulesMu.Lock()
-	defer d.rulesMu.Unlock()
+	infos := make([]*RuleInfo, 0, len(d.rules))
+	for _, info := range d.rules {
+		infos = append(infos, info)
+	}
+	d.rulesMu.Unlock()
 
-	for name, info := range d.rules {
+	for _, info := range infos {
 		if err := info.Proxy.Close(); err != nil {
-			logger.Warnf(name, "close: %v", err)
+			logger.Warnf(info.Rule.Name, "close: %v", err)
 		}
 	}
 	logger.SysInfof("daemon stopped")

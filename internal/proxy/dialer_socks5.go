@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"context"
 	"fmt"
 	"net"
 
@@ -27,5 +28,12 @@ func newSOCKS5Dialer(address, username, password string) (*socks5Dialer, error) 
 }
 
 func (d *socks5Dialer) Dial(network, addr string) (net.Conn, error) {
+	return d.dialer.Dial(network, addr)
+}
+
+func (d *socks5Dialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	if cd, ok := d.dialer.(proxy.ContextDialer); ok {
+		return cd.DialContext(ctx, network, addr)
+	}
 	return d.dialer.Dial(network, addr)
 }
