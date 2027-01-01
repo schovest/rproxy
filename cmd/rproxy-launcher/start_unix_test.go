@@ -18,8 +18,12 @@ func TestStartTarget(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "marker")
 
 	script := filepath.Join(dir, "rproxy-desktop")
+	// Write to a temp file and rename: the test polls for the marker, so it must
+	// never observe a created-but-still-empty file.
+	staging := marker + ".tmp"
 	body := "#!/bin/sh\n" +
-		"{ pwd; printf '%s\\n' \"$1\"; } > " + shellQuote(marker) + "\n"
+		"{ pwd; printf '%s\\n' \"$1\"; } > " + shellQuote(staging) + "\n" +
+		"mv " + shellQuote(staging) + " " + shellQuote(marker) + "\n"
 	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
 		t.Fatalf("write fake desktop: %v", err)
 	}
