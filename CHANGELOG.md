@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 变更
+- **规则表单拆分监听地址**：原先要手写 `host:port` 的「本地地址」改为「绑定地址 + 本地端口」两项。绑定地址是下拉选项（`0.0.0.0` 所有网卡 / `127.0.0.1` 仅本机 / 自定义），本地端口为 0-65535 的数字输入；提交时仍组装为 `host:port` 写入 `local_addr`，编辑已有规则时自动拆回两项（IPv6 地址自动补方括号）。
+
 ### 修复（认证闭环）
 - **规则变更后重启会静默关闭认证**：`saveConfig` 复用 `ExportConfig` 的 TOML，而 `ExportConfig` 从不写 `auth_username/auth_password`，于是任何一次新增/暂停/删除规则都会把凭据从配置文件里抹掉，下次启动 `Enabled()` 为 false，整个 Web UI 与 API 对局域网敞开。现在拆分为 `exportConfig(includeSecrets bool)`：落盘保留凭据，面向用户的 `ExportConfig()` 继续不含密码（避免通过 API/文本框泄露）。
 
