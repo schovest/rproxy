@@ -121,27 +121,44 @@ func processAlive(pid int) bool {
 // Tests override it to simulate a live daemon without a second binary.
 var pidFileOwnerCheck = processLooksLikeRproxy
 
-// processLooksLikeRproxy reports whether pid belongs to an rproxy process.
+// processLooksLikeRproxy reports whether pid belongs to another instance of this
+// program.
 //
-// processAlive alone is not enough: PIDs get recycled (and in containers each
-// run may reuse the same low PIDs), which made a leftover pid file block every
-// later start with "belongs to pid N". On Linux the command line is available
-// through /proc, so an unrelated process means the file is stale.
+// processAlive alone is not enough: PIDs get recycled (in containers every
+// sandboxed command starts at pid 2), which made a leftover pid file block every
+// later start with "belongs to pid N". On Linux the executable behind a pid can
+// be compared with our own: same file (or at least the same binary name) means a
+// real daemon, anything else means the file is stale. Compared against the
+// executable rather than the command line so paths that merely contain "rproxy"
+// (worktrees, log files) cannot produce false positives.
 func processLooksLikeRproxy(pid int) bool {
 	if pid <= 0 {
 		return false
 	}
 	if runtime.GOOS != "linux" {
-		// No portable way to read another process' command line; keep the
-		// conservative behaviour of trusting the liveness check.
+		// No portable way to inspect another process; stay conservative.
 		return true
 	}
-	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
+	target, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", pid))
 	if err != nil {
-		// The process vanished between the liveness check and now: stale.
-		return false
+		if os.IsNotExist(err) {
+			return false // exited between the liveness check and now
+		}
+		// Permission denied: the process is there but not inspectable. Assume it
+		// is ours so we never steal a live daemon's pid file.
+		return true
 	}
-	return strings.Contains(strings.ReplaceAll(string(data), "\x00", " "), "rproxy")
+	self, err := os.Readlink("/proc/self/exe")
+	if err != nil {
+		return true
+	}
+	target = strings.TrimSuffix(target, " (deleted)")
+	self = strings.TrimSuffix(self, " (deleted)")
+	if target == self {
+		return true
+	}
+	// An upgrade may have replaced the binary; the name still identifies it.
+	return filepath.Base(target) == filepath.Base(self)
 }
 
 // writePIDFile atomically writes the PID and control address. The temp-file +

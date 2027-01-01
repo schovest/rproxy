@@ -58,3 +58,17 @@ func TestWritePIDFileReplacesPIDFileOfUnrelatedProcess(t *testing.T) {
 		t.Fatalf("pid file holds %d, want our own pid %d", got, os.Getpid())
 	}
 }
+
+// A shell whose command line merely mentions the worktree path must not be
+// mistaken for a running daemon (the path contains "rproxy").
+func TestProcessLooksLikeRproxyIgnoresShellWithRproxyInCmdline(t *testing.T) {
+	cmd := exec.Command("sh", "-c", "echo /data/mine/rproxy/.agents/worktrees/fix/p0-lifecycle; sleep 30")
+	if err := cmd.Start(); err != nil {
+		t.Skipf("cannot spawn sh: %v", err)
+	}
+	defer func() { _ = cmd.Process.Kill(); _, _ = cmd.Process.Wait() }()
+
+	if processLooksLikeRproxy(cmd.Process.Pid) {
+		t.Fatalf("processLooksLikeRproxy(%d) = true for a shell mentioning rproxy", cmd.Process.Pid)
+	}
+}
