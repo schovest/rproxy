@@ -238,3 +238,54 @@ protocol = "tcp"
 		t.Fatalf("restored rule does not forward: %v", err)
 	}
 }
+
+// Auth credentials live in the config file only. A save triggered by a rule
+// change must keep them, otherwise the next restart silently disables
+// authentication and the UI is open to the LAN.
+func TestSaveConfigPreservesAuthCredentials(t *testing.T) {
+	disabled := false
+	cfg := &config.Config{
+		Server: config.ServerConfig{
+			ControlAddr:  "127.0.0.1:0",
+			AuthUsername: "admin",
+			AuthPassword: "s3cret",
+		},
+		Rules: []config.Rule{{
+			Name:       "r",
+			LocalAddr:  "127.0.0.1:0",
+			RemoteAddr: "127.0.0.1:1",
+			Protocol:   "tcp",
+			Enabled:    &disabled,
+		}},
+	}
+
+	d := New(cfg)
+	d.configPath = filepath.Join(t.TempDir(), "config.toml")
+	d.saveConfig()
+
+	data, err := os.ReadFile(d.configPath)
+	if err != nil {
+		t.Fatalf("read saved config: %v", err)
+	}
+	if !strings.Contains(string(data), `auth_username = "admin"`) || !strings.Contains(string(data), `auth_password = "s3cret"`) {
+		t.Fatalf("saved config dropped the credentials:\n%s", data)
+	}
+
+	parsed, err := config.ParseString(string(data))
+	if err != nil {
+		t.Fatalf("saved config does not parse: %v", err)
+	}
+	if parsed.Server.AuthUsername != "admin" || parsed.Server.AuthPassword != "s3cret" {
+		t.Fatalf("credentials after round-trip = %q/%q", parsed.Server.AuthUsername, parsed.Server.AuthPassword)
+	}
+
+	// The export shown to users (and shipped through the API) must not leak the
+	// password.
+	out, err := d.ExportConfig()
+	if err != nil {
+		t.Fatalf("ExportConfig: %v", err)
+	}
+	if strings.Contains(out, "s3cret") {
+		t.Fatalf("ExportConfig leaked the password:\n%s", out)
+	}
+}

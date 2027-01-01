@@ -502,12 +502,27 @@ func (d *Daemon) ListRuleDTOs() []RuleDTO {
 	return result
 }
 
-// ExportConfig serializes the current daemon configuration as TOML.
+// ExportConfig serializes the current daemon configuration as TOML for humans
+// (the UI textarea and the SystemService.ExportConfig API). Credentials are
+// omitted on purpose; saveConfig uses exportConfig(true) so that rewriting the
+// file never disables authentication.
 func (d *Daemon) ExportConfig() (string, error) {
+	return d.exportConfig(false)
+}
+
+// exportConfig serializes the daemon configuration. When includeSecrets is set
+// the auth credentials are written too, which is required for config-file
+// persistence.
+func (d *Daemon) exportConfig(includeSecrets bool) (string, error) {
 	var buf bytes.Buffer
 	buf.WriteString("[server]\n")
 	buf.WriteString(fmt.Sprintf("control_addr = %q\n", d.cfg.Server.ControlAddr))
-	buf.WriteString(fmt.Sprintf("pid_file = %q\n\n", d.cfg.Server.PidFile))
+	buf.WriteString(fmt.Sprintf("pid_file = %q\n", d.cfg.Server.PidFile))
+	if includeSecrets && d.cfg.Server.AuthUsername != "" {
+		buf.WriteString(fmt.Sprintf("auth_username = %q\n", d.cfg.Server.AuthUsername))
+		buf.WriteString(fmt.Sprintf("auth_password = %q\n", d.cfg.Server.AuthPassword))
+	}
+	buf.WriteString("\n")
 
 	buf.WriteString("[tcp]\n")
 	buf.WriteString(fmt.Sprintf("keepalive = %v\n\n", d.cfg.TCP.IsKeepAlive()))
@@ -597,7 +612,7 @@ func (d *Daemon) saveConfig() {
 	d.saveMu.Lock()
 	defer d.saveMu.Unlock()
 
-	content, err := d.ExportConfig()
+	content, err := d.exportConfig(true)
 	if err != nil {
 		logger.SysErrorf("failed to export config: %v", err)
 		return

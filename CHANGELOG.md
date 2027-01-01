@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 修复（认证闭环）
+- **规则变更后重启会静默关闭认证**：`saveConfig` 复用 `ExportConfig` 的 TOML，而 `ExportConfig` 从不写 `auth_username/auth_password`，于是任何一次新增/暂停/删除规则都会把凭据从配置文件里抹掉，下次启动 `Enabled()` 为 false，整个 Web UI 与 API 对局域网敞开。现在拆分为 `exportConfig(includeSecrets bool)`：落盘保留凭据，面向用户的 `ExportConfig()` 继续不含密码（避免通过 API/文本框泄露）。
+
+
 ### Added
 
 - Web UI / API 支持 JWT 认证：在 `[server]` 配置 `auth_username` +
