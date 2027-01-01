@@ -13,11 +13,20 @@ import (
 	"rproxy/internal/config"
 )
 
+// pretendLiveOwner makes writePIDFile treat the given pid as another rproxy.
+func pretendLiveOwner(t *testing.T) {
+	t.Helper()
+	old := pidFileOwnerCheck
+	pidFileOwnerCheck = func(int) bool { return true }
+	t.Cleanup(func() { pidFileOwnerCheck = old })
+}
+
 // A live daemon must not have its pid file overwritten by a second instance.
 func TestWritePIDFileRefusesLiveProcess(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("spawns a unix sleep helper")
 	}
+	pretendLiveOwner(t)
 	path := filepath.Join(t.TempDir(), "rproxy.pid")
 	cmd := exec.Command("sleep", "60")
 	if err := cmd.Start(); err != nil {
@@ -91,6 +100,7 @@ func TestControlCloseRemovesOwnPIDFile(t *testing.T) {
 
 // A second daemon must fail to start instead of sharing the pid file.
 func TestStartControlRefusesSecondInstance(t *testing.T) {
+	pretendLiveOwner(t)
 	path := filepath.Join(t.TempDir(), "rproxy.pid")
 	d := New(&config.Config{})
 	first, err := StartControl(d, "127.0.0.1:0", path)

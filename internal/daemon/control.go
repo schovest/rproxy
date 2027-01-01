@@ -117,12 +117,39 @@ func processAlive(pid int) bool {
 	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
+// pidFileOwnerCheck is the seam for "does this pid belong to another rproxy?".
+// Tests override it to simulate a live daemon without a second binary.
+var pidFileOwnerCheck = processLooksLikeRproxy
+
+// processLooksLikeRproxy reports whether pid belongs to an rproxy process.
+//
+// processAlive alone is not enough: PIDs get recycled (and in containers each
+// run may reuse the same low PIDs), which made a leftover pid file block every
+// later start with "belongs to pid N". On Linux the command line is available
+// through /proc, so an unrelated process means the file is stale.
+func processLooksLikeRproxy(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	if runtime.GOOS != "linux" {
+		// No portable way to read another process' command line; keep the
+		// conservative behaviour of trusting the liveness check.
+		return true
+	}
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
+	if err != nil {
+		// The process vanished between the liveness check and now: stale.
+		return false
+	}
+	return strings.Contains(strings.ReplaceAll(string(data), "\x00", " "), "rproxy")
+}
+
 // writePIDFile atomically writes the PID and control address. The temp-file +
 // rename approach avoids following a pre-existing symlink at path. It refuses to
 // replace the pid file of a live daemon so two instances cannot fight over the
 // same rules and config file.
 func writePIDFile(path, controlAddr string) error {
-	if pid := readPIDFile(path); pid != 0 && processAlive(pid) {
+	if pid := readPIDFile(path); pid != 0 && processAlive(pid) && pidFileOwnerCheck(pid) {
 		return fmt.Errorf("%w: pid file %s belongs to pid %d", errAlreadyRunning, path, pid)
 	}
 	dir := filepath.Dir(path)
